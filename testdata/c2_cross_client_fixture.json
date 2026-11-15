@@ -22,9 +22,9 @@
       "identity": {
         "username": "Test User",
         "email": "test@example.com",
-        "recovery_seed_enc": "1763d22e2370e1d2ab8788ac82e4ea18649708e368cf933898d929fcfe6771c219d1d2d0b8e410ba80935b7c9aecece656d5a414a45eebd33ddbcba32924b385cf54237ed816eff98d39bff76a40d37121d740fa43e898b97a4f4b91081d8f746cff8974",
+        "recovery_seed_enc": "3abffff2c11ff429d48caef6cd3c818240d01ff7bb9a40333c57561d0db6433247b0af8c2a5f6d571257f4485288b302cd44b07ed5c03de6a921266245c8b872c82795f5632b0ca31ace827e6881ddbcf0163c1177b5f6d1ddac4753345e316a3fe0a64d",
         "identity_pub_key": "9a2db2e23f1504cd056606553ac049c5e718e8f9ce9233876df1a7a1821af885",
-        "identity_secret_enc_fallback": "fa04450e0fd4e765a484f79a023da5d90870b1c0456bcbd4171e5ca89cd4009158ff32cebb2c9bc57238b23b8e8283e570e891989a825bb8fcb85470bdea07cac1c2d886f5b0db8fa1a3a75c4e174c1f0f27b3b66c256a1d5b701557e1975f364592d203ccd0b74f0667ce79c9ebad593f834fe3bcffbd21"
+        "identity_secret_enc_fallback": "308c98d8928ed1653d4708af222b709f35647ec24279f6a99f3f3f34e9ab0b7f07fc748fb1ac12aed931faa8adf5b3d0d5bc78f770a81ccd8044690234c5b4c18f0e47fd5ab9dceebc09ef1b9acd763d39d0658e6d38fb6b466286c9563c3261c3595a5f0d00291d642d50cc6d3d052d76d03e32ab39fc99"
       },
       "block_hash": "c1cd1b0e29557ee6726030ea33486a0a724126b28d00b85f96fd03f3a5e00a3d",
       "identity_seal": "b7679faf08611d6eee127709bbb34383f179f77d79b89e392d390c9c685fc25d"
@@ -37,63 +37,63 @@
       "prev_hash": "c1cd1b0e29557ee6726030ea33486a0a724126b28d00b85f96fd03f3a5e00a3d",
       "entries": [
         {
-          "hash": "dee762af170491ed7ab9355a8e69c0368bda39bbec72b0b80227b7c97f92c814",
+          "hash": "26c2d660c5636056b76bbabf517018bc4500cabd9dee8cf4934998da6db2452c",
           "data": {
             "title": "Alpha task",
-            "startTime_enc": "13907cbd23a6b98df6943ae59340a0dd75a5e9a0abcc93318fbaffce20b56505ce61638f72427569cf6a75bbde933cdd3b085fba816eaaa3dd8327519686cbc95563",
-            "endTime_enc": "53239e0be6c1358a0f6af59d8e4d1738e5b0ce448b163d9bc0fe0c9c3bed3a4c7b3dd0253c9c40fdae3a2c1db771899a477b6264d10645de1aab95006e75b78f3fd1",
+            "startTime_enc": "d9f5e3cf4165b7a4b9c4514e229c46663aba49dd047dd4bb6dc0b4d8ffc8da405f1a9cb548463672f6807fcd6f2eb1f2d5cc1f99ca310db2ff2a1fcf2a534063fb04",
+            "endTime_enc": "10f80f3cfd95c462e8f7f9f3073deec54ec8a33cbabe782cbe25ad6eda3444ccfdeb5fa361b67dc314511e3973f7f2b7214560a90bd90ff5fa22f9f25d449dc48e43",
             "duration": 3600,
             "content_hash": "7fff19b77e8f9edb0dbaf3352317df44f51b433f55dfdf98b8d4b423fffa0dd9"
           },
           "start_epoch": 1767225600
         },
         {
-          "hash": "80073f4d25930b8ae40eb483ac852e554364a747d48a611aca8a7eb554d6289e",
+          "hash": "b640f557b5759787f479bce37f8b8f21c839630df45c874dfa0b6ee07a5ab727",
           "data": {
             "title": "Beta task",
-            "startTime_enc": "6f523a094af1c83adc3a834b62a52887c75ae97602e68748505f3bb8ed16f6500f4eb70111a2141603dea33146e3cf98b032389fc405044bd76cc5fc4718c79da346",
-            "endTime_enc": "7489a5968d6398934a221d100e57ff2f3d56fca19c1213f17421bd745062d80aa8e86f688009c2634d6b049c7adf54c3592f4b3dcdf377244faeef3a1e57f726ccc3",
+            "startTime_enc": "a1f62c32322ff84350b03b7ce7114c2ac14138f77b8183f88ff2fbba2ce18c826a5495a34e0e3b07ed7f2bd9154b72cf365fec6f91db231f0d6dc615565f89cfd0fb",
+            "endTime_enc": "c2cddec6f84ca6eac95e18a2178ca0adacf68004861bd974e0bd1c83ef8bca1e60561158405632ef66ed6c1769cd7a55603025316fe7279f47029d99242a48e32470",
             "duration": 1800,
             "content_hash": "2e521bcfb51b7a814ed1df788d933c227073c7ba97c92d5817cb6942339c15ba"
           },
           "start_epoch": 1767312000
         }
       ],
-      "day_hash": "cb3ed1deb6a8cc41db64469b41a43528e7d80a4a9bab96071eebd1839ebcc785",
-      "identity_seal": "b2d87ad753d9f9d48b8cd6f54671a12c27c9eacb813ba6f2699675e91ef4bc74"
+      "day_hash": "e99ac5f930d7fb0642e05d74eebf7fca6c8b24bbdf79f103bdab3f8166aa4651",
+      "identity_seal": "c6318842c44cde1f45e3763ba5e554958b98c891d141704cd7646df1f439636a"
     },
     {
       "type": "day",
       "day_index": 2,
       "date": "2026-01-03",
       "format_version": "0.4.0",
-      "prev_hash": "cb3ed1deb6a8cc41db64469b41a43528e7d80a4a9bab96071eebd1839ebcc785",
+      "prev_hash": "e99ac5f930d7fb0642e05d74eebf7fca6c8b24bbdf79f103bdab3f8166aa4651",
       "entries": [
         {
-          "hash": "e7acff36cbb348e506d832262da966ad848f6347f8d3404f1c7b83309c27f45c",
+          "hash": "837cf645eed93a2adef0fa7ca52fd0b0c7a02296c06177dc284b36be7726bbda",
           "data": {
             "title": "Gamma task",
-            "startTime_enc": "349e7a940439bf079baf2d68b987aeef6ccae6db139f2d8d627151a35b65ee131358b684799271b7578eb1e7f25921d7002637d87126f6b853ed0104980b2ca487d0",
-            "endTime_enc": "821522015cc984e1f2a3ef7835461b0d5d68148e07d6f0d9970750d65708e37c85236293cbefbcb227545536a17d3889bc15946a687406ff3e4c5c8060190d57b994",
+            "startTime_enc": "d8db94bccbefbc962563903d45d6a896017c58a844ee98e24685e5c4d38a44b3e9f72695300c0c15f64b7fd6e3c3384cc037bf555e1c50934cad3b97a8893434ce44",
+            "endTime_enc": "7cca12e78e48999092467192483d1303d64cc289372388910e37b03792e8330ee54b0d1da6f09aaf781f203a7d3897bd0cef394bd93cfe1623c9d05ac240c2357e75",
             "duration": 5400,
             "content_hash": "042f2ae498e0ede8210eb01f5aa4f7a15cc228ac5f2c624887e651f83033df85"
           },
           "start_epoch": 1767398400
         },
         {
-          "hash": "46202d4618340a4287c33fd5e3b218804a78896064ff34462ddfa39f545cd42a",
+          "hash": "db87d98e88fc1dac61e454fc0759e9ae2ae5bd1f5205c8065779d71836b357bb",
           "data": {
             "title": "Delta task",
-            "startTime_enc": "251bfffb29b78939011f9eb20e39de110ae74e63666edc2181a0746d307cbac3a07239a460286ece95f6f491a83a0d753c71959c3361085ca9b614f96b03dc2433de",
-            "endTime_enc": "c4788efb78df85a7519ab7d14a5e1ee6eeaa58fddc029ddbc5cb6f886613dc9ad7d675daa677eb67cff8c37f02bb54b0b665daf36e2debb59abb742aa7ce7616613b",
+            "startTime_enc": "1421aa9e4f11af80e5a6945f89fac0115d7956842dac784bcc142bc6c97f1a62fff87f5e4e0ae55bae3d6c5e899f37da6c9a13cc76eb353ef9f58cd310540c5a15dc",
+            "endTime_enc": "403ce5982d780ce5fb86a0f736b66a50d6bb4381177f9f4f100ba93ba89281c2ad2d600abc8b901b36132a85a48503c19f047c81f73430d19920f2ac2d690e5dcdf7",
             "duration": 7200,
             "content_hash": "f4cb83f03a6257b9b3cc61386facadcf32ac02b36182fef5a12d8a1de205c247"
           },
           "start_epoch": 1767484800
         }
       ],
-      "day_hash": "a7256d1c3f6d5ed48f84af0ad012be8685340047f9a1301467c8247192a5996a",
-      "identity_seal": "f76ef780e5a952cf860fdc95a78005c2ef847f4cf1f4638275358e2530d15d22"
+      "day_hash": "eeb2ec865ac3a8077a776a102446db623ae05a6d052c764579e28c27e7cedd9d",
+      "identity_seal": "a031f7bc2c58cdb4bc3c3e349e0c1de9160f164cea338e197abbb3732685cac4"
     }
   ]
 }

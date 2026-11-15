@@ -282,6 +282,10 @@ digest) consumed by all three clients to prove byte-parity:
    (group J).
 3. **P2 — mutation flow** (hash recompute + local cookie update + specifier-stability cleanup +
    blob-before-cookie), group F/H.
+   **Phases 1–3 COMPLETE (2026-10-08):** `STAGING_MUTATION_WIRING_PHASE1.md` (28 assertions, groups F/H).
+   GREEN all three clients (Python 11/11 · Web 9/9 · Flutter 8/8) + full regressions clean (Python
+   2759/2skip · Web vitest 181/1skip + sync suites 316/76/108/78/41/24/50 · Flutter 2208/4skip).
+   Phase 4 (REFACTOR) pending; work uncommitted.
 4. **P3 — read flow** (hash gate in `check_and_sync` / `_fastPath*`), group G.
 5. **P4 — polling removal + hash unification** (retire Flutter 5 s timer, CLI 60 s poll, F3 /
    Web encrypted-index hashes), group I.

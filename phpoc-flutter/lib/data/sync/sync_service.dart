@@ -13,6 +13,7 @@ import 'device_cookie.dart';
 import 'staging_paths.dart';
 import 'genesis_gate.dart';
 import 'merge_engine.dart';
+import 'staging_hash.dart';
 import 'staging_hash_index.dart';
 import 'staging_store.dart';
 import 'transport.dart';
@@ -453,7 +454,12 @@ class SyncService {
       'device_uuid': activityData['device_uuid'] ?? '',
       'activity_status': row['activity_status'],
       'updated_at': row['updated_at'],
-      'committed': activityData['committed'] ?? false,
+      // Committed if EITHER the row-level flag or the activity-blob flag is
+      // set — matches `_rowIsCommitted` (and MergeEngine._isCommitted). A row
+      // marked committed only at the top level (e.g. by mergeEntries' irreversible
+      // `winner['committed'] = true`) must not be shown as uncommitted/staged.
+      'committed': activityData['committed'] == true ||
+          row['committed'] == true,
       'one_off': row['one_off'] ?? activityData['one_off'] ?? false,
     };
   }
@@ -577,31 +583,89 @@ class SyncService {
     return [];
   }
 
-  Future<void> _pushCookie(String deviceId) async {
-    // Preserve existing specifier when one exists (R8: only extend TTL).
-    // Generate new specifier only when no cookie exists yet.
-    final localCookie = await storage.get('cookie');
-    Map<String, dynamic>? cookie;
-    if (localCookie is Map && localCookie['device_specifier'] != null) {
-      // Cookie exists — preserve specifier, refresh creation_time only
-      await storage.set('cookie', {
-        'device_specifier': localCookie['device_specifier'],
-        'creation_time': DateTime.now().millisecondsSinceEpoch,
-      });
-      cookie = {
-        'device_uuid': deviceId,
-        'device_specifier': localCookie['device_specifier'],
+  /// Project a stored staging row down to the 5-field canonical form that
+  /// [computeStagingHash] expects (ADR-034 §4.1).
+  ///
+  /// Uses the stored `activity` JSON string verbatim (it is already the
+  /// pinned-key-order canonical serialization) so the digest stays
+  /// byte-identical across clients.
+  Map<String, dynamic> _rowToCanonical(Map<String, dynamic> row) => {
+        'activity_id': row['activity_id'],
+        'activity_status': row['activity_status'],
+        'activity': row['activity'],
+        'updated_at': row['updated_at'],
+        'committed': row['committed'] == true,
       };
-    } else {
-      // No cookie yet — create fresh
-      cookie = await _cookie.create(deviceId, storage);
+
+  /// Recompute the key-independent staging hash over the rows actually
+  /// pushed — the `_rowIsCommitted`-filtered set (F20 committed-filter parity,
+  /// so an `activity.committed`-only row is neither pushed nor hashed).
+  Future<String> _computeStagingHash() async {
+    final rows = await stagingStore.getAllRows();
+    final activeRows = rows.where((r) => !_rowIsCommitted(r)).toList();
+    return computeStagingHash(activeRows.map(_rowToCanonical).toList());
+  }
+
+  /// Update the LOCAL cookie with a fresh hash + seq, keeping the specifier
+  /// (ADR-034 P2 step 4). Bumps `creation_time`, sets `last_seen_hash` +
+  /// `last_seen_seq`, and mints a fresh specifier only when no cookie exists
+  /// (I5 — no re-roll on a normal mutation). Returns the effective specifier.
+  Future<String> _writeMutationLocalCookie(String stagingHash, int seq) async {
+    final localCookie = await storage.get('cookie');
+    final existing = (localCookie is Map)
+        ? Map<String, dynamic>.from(localCookie)
+        : <String, dynamic>{};
+    var specifier = (existing['device_specifier'] as String?) ?? '';
+    if (specifier.isEmpty) {
+      specifier = DeviceCookie.generateSpecifier();
     }
-    if (cookie != null) {
-      final cookieJson = json.encode(cookie);
-      await transport!.push(
-        StagingPaths.remoteDeviceCookie,
-        Uint8List.fromList(cookieJson.codeUnits),
-      );
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final oldMs = (existing['creation_time'] as int?) ?? 0;
+    final bumped = nowMs <= oldMs ? oldMs + 1 : nowMs;
+    await storage.set('cookie', {
+      ...existing,
+      'device_specifier': specifier,
+      'creation_time': bumped,
+      'last_seen_hash': stagingHash,
+      'last_seen_seq': seq,
+    });
+    return specifier;
+  }
+
+  /// Push the remote device cookie carrying the canonical staging_hash + seq.
+  Future<void> _pushRemoteCookie(
+    String deviceId,
+    String specifier,
+    String stagingHash,
+    int seq,
+  ) async {
+    final cookieJson = json.encode({
+      'device_uuid': deviceId,
+      'device_specifier': specifier,
+      'staging_hash': stagingHash,
+      'seq': seq,
+    });
+    await transport!.push(
+      StagingPaths.remoteDeviceCookie,
+      Uint8List.fromList(cookieJson.codeUnits),
+    );
+  }
+
+  Future<void> _pushCookie(String deviceId) async {
+    // ADR-034 P2: every cookie write carries the canonical staging_hash of the
+    // just-pushed rows + a monotonically bumped seq (I3/I8). The local cookie
+    // is refreshed (keep specifier, bump creation_time, set last_seen_*).
+    final stagingHash = await _computeStagingHash();
+    final localCookie = await storage.get('cookie');
+    final existing = (localCookie is Map)
+        ? Map<String, dynamic>.from(localCookie)
+        : <String, dynamic>{};
+    final seq = _cookie.nextSeq(existing['last_seen_seq'] as int?);
+    final specifier = await _writeMutationLocalCookie(stagingHash, seq);
+    try {
+      await _pushRemoteCookie(deviceId, specifier, stagingHash, seq);
+    } catch (_) {
+      // Cookie push is non-critical — the blob is already pushed.
     }
   }
 
@@ -782,8 +846,31 @@ class SyncService {
   Future<void> pushToRemote() async {
     if (transport == null) return;
 
-    await _pushStagingRowsToRemote();
-    await _pushCookie(_getDeviceUuid());
+    // ADR-034 P2 mutation flow (F18–F24):
+    //   1–3. Recompute hash + bump seq + update the LOCAL cookie BEFORE any
+    //        network push (I7 fail-open — an offline blob still records the
+    //        mutation baseline).
+    final stagingHash = await _computeStagingHash();
+    final localCookie = await storage.get('cookie');
+    final existing = (localCookie is Map)
+        ? Map<String, dynamic>.from(localCookie)
+        : <String, dynamic>{};
+    final seq = _cookie.nextSeq(existing['last_seen_seq'] as int?);
+    final specifier = await _writeMutationLocalCookie(stagingHash, seq);
+
+    //   4. Push the blob FIRST (fail-open on offline — the local baseline is
+    //      already recorded, so a later checkAndSync retries the blob).
+    try {
+      await _pushStagingRowsToRemote();
+    } catch (_) {
+      _lastPushAt = DateTime.now().millisecondsSinceEpoch;
+      return;
+    }
+
+    //   5. Push the remote cookie SECOND (soft failure).
+    try {
+      await _pushRemoteCookie(_getDeviceUuid(), specifier, stagingHash, seq);
+    } catch (_) {}
   }
 
   // ═════════════════════════════════════════════════════════════

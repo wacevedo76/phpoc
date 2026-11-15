@@ -45,7 +45,11 @@ from domain.cookie.device_cookie import DeviceCookie, META_FILE
 from domain.staging.local_cache import LocalStagingCache
 from domain.staging.merge_engine import MergeEngine
 from domain.staging.remote_sync import RemoteStagingSync, BLOB_KEY_MISMATCH
-from domain.staging.row_merge import dtoToCanonicalRow, canonicalRowToDTO
+from domain.staging.row_merge import (
+    dtoToCanonicalRow,
+    canonicalRowToDTO,
+    compute_staging_hash,
+)
 from security.crypto import (
     AbstractCryptoManager,
     NoAuthCryptoManager,
@@ -522,6 +526,56 @@ class StagingService:
         except Exception:
             pass  # Non-critical
 
+    def _read_local_cookie_meta(self) -> Optional[Dict[str, Any]]:
+        """Read the raw local cookie meta dict (or None if missing/corrupt)."""
+        meta_path = self._data_dir / META_FILE
+        if not meta_path.exists():
+            return None
+        try:
+            return json.loads(meta_path.read_text())
+        except (json.JSONDecodeError, OSError, ValueError):
+            return None
+
+    def _compute_canonical_staging_hash(self, device_id: str) -> str:
+        """Recompute the key-independent staging hash (ADR-034 P2).
+
+        SHA-256 over the canonical non-committed rows of the current local
+        staging — byte-identical across CLI/Web/Flutter. ``now=0`` keeps the
+        digest deterministic: ``updated_at`` is always present on staged
+        entries, so the fallback timestamp is never used.
+        """
+        dtos = self._local.read_entries()
+        canonical = [dtoToCanonicalRow(d, device_id, 0) for d in dtos]
+        return compute_staging_hash(canonical)
+
+    def _write_mutation_local_cookie(self, staging_hash: str, seq: int) -> str:
+        """Update the LOCAL cookie with a fresh hash + seq, keeping the specifier.
+
+        Bumps ``creation_time``, sets ``last_seen_hash`` + ``last_seen_seq``,
+        and preserves the existing ``device_specifier`` (I5 — no re-roll on a
+        normal mutation). Generates a fresh specifier only when no cookie
+        exists yet. Returns the effective ``device_specifier``.
+        """
+        meta_path = self._data_dir / META_FILE
+        existing = self._read_local_cookie_meta() or {}
+        specifier = existing.get("device_specifier")
+        if not specifier:
+            specifier = DeviceCookie._generate_specifier()
+        now_ms = int(time.time() * 1000)
+        old_ms = existing.get("creation_time", 0)
+        if now_ms <= old_ms:
+            now_ms = old_ms + 1
+        local_cookie = {
+            **existing,
+            "device_specifier": specifier,
+            "creation_time": now_ms,
+            "last_seen_hash": staging_hash,
+            "last_seen_seq": seq,
+        }
+        meta_path.parent.mkdir(parents=True, exist_ok=True)
+        meta_path.write_text(json.dumps(local_cookie))
+        return specifier
+
     def _push_on_fast_path(self, local_cookie: dict):
         """Pull remote blob, merge, push back, and touch cookie.
 
@@ -591,6 +645,28 @@ class StagingService:
                 self.push_blob_only(master_key=mk)
             except Exception:
                 pass  # Best-effort push — data stays local for retry
+
+            # DS5: every blob push (including the fast-path pending-write
+            # push) carries a fresh canonical staging_hash + bumped seq in
+            # the remote cookie, so a peer always observes the new baseline.
+            try:
+                device_id = self._resolve_device_id(mk)
+                staging_hash = self._compute_canonical_staging_hash(device_id)
+                existing = self._read_local_cookie_meta() or {}
+                seq = DeviceCookie.next_seq(existing.get("last_seen_seq"))
+                specifier = self._write_mutation_local_cookie(staging_hash, seq)
+                self._remote.push_cookie(
+                    json.dumps(
+                        {
+                            "device_uuid": device_id,
+                            "device_specifier": specifier,
+                            "staging_hash": staging_hash,
+                            "seq": seq,
+                        }
+                    ).encode("utf-8")
+                )
+            except Exception:
+                pass  # Cookie push is non-critical
 
         # Touch local cookie to extend session TTL
         self._touch_local_cookie()
@@ -1066,11 +1142,16 @@ class StagingService:
         # Push the (merged or local) blob to remote
         self.push_blob_only(master_key=master_key)
 
-        # Create new device cookie (fresh specifier, local + remote)
+        # Create new device cookie (fresh specifier + hash + seq, local + remote)
         try:
             device_id = self._resolve_device_id(master_key)
+            existing = self._read_local_cookie_meta() or {}
+            staging_hash = self._compute_canonical_staging_hash(device_id)
+            seq = DeviceCookie.next_seq(existing.get("last_seen_seq"))
             DeviceCookie.destroy_locally(self._data_dir)
-            remote_cookie = DeviceCookie.create(device_id, self._data_dir)
+            remote_cookie = DeviceCookie.create(
+                device_id, self._data_dir, staging_hash, seq
+            )
             if remote_cookie is not None:
                 cookie_bytes = json.dumps(remote_cookie).encode("utf-8")
                 self._remote.push_cookie(cookie_bytes)
@@ -1176,11 +1257,18 @@ class StagingService:
 
     @trace
     def push_to_remote(self, master_key: bytes, timeout_ms: Optional[int] = None):
-        """Serialize local staging, push via transport, and create device cookie.
+        """Serialize local staging, push via transport, and record a cookie.
 
-        Creates a fresh Device Cookie on local and pushes it to remote first,
-        then pushes the staging blob. The cookie allows fast-path identity
-        checks on subsequent operations.
+        ADR-034 P2 mutation flow:
+          1. Recompute the key-independent ``staging_hash`` over canonical
+             non-committed rows.
+          2. Bump ``seq`` from the local cookie's ``last_seen_seq``.
+          3. Update the LOCAL cookie (keep ``device_specifier``, bump
+             ``creation_time``, set ``last_seen_hash``/``last_seen_seq``)
+             BEFORE the network push (I7 fail-open).
+          4. Push the blob.
+          5. Push the REMOTE cookie ``{device_uuid, device_specifier,
+             staging_hash, seq}`` — blob strictly before cookie (I3).
 
         Args:
             master_key: For device identity proof generation.
@@ -1193,36 +1281,45 @@ class StagingService:
         raw = self._local._store.read_entries()
         device_id = self._resolve_device_id(master_key)
 
-        # Push the staging blob FIRST, then the device cookie.
-        # Order matters: if the blob push fails, the cookie is unchanged and
-        # the next check_and_sync will find matching cookies and retry the
-        # blob push (fast path). If the cookie push fails after the blob
-        # succeeds, the cookie mismatch triggers reconcile which pulls the
-        # correct (updated) blob — self-healing.
-        #
-        # The old order (cookie first) caused a bug where a failed cookie push
-        # destroyed the local cookie but left the remote blob stale. The next
-        # check_and_sync would see a cookie mismatch, trigger _reconcile_and_claim,
-        # pull the old remote blob, and restore entries that had already been
-        # committed to the ledger — producing ledger duplicates.
-        self._remote.push(raw, device_id, master_key=master_key, timeout_ms=timeout_ms)
+        # Steps 1-3: local-first baseline (I7 — an offline blob push must
+        # not lose the recorded mutation baseline).
+        staging_hash = self._compute_canonical_staging_hash(device_id)
+        existing = self._read_local_cookie_meta() or {}
+        seq = DeviceCookie.next_seq(existing.get("last_seen_seq"))
+        specifier = self._write_mutation_local_cookie(staging_hash, seq)
 
-        # F3: Save last-push hash so future fast-path calls can skip
+        # Step 4: push the blob FIRST (fail-open on offline).
+        try:
+            self._remote.push(
+                raw, device_id, master_key=master_key, timeout_ms=timeout_ms
+            )
+        except Exception as exc:
+            logger.warning("Staging blob push failed (offline): %s", exc)
+            self._last_push_at = int(time.time() * 1000)
+            return
+
+        # F3: Save last-push hash so future fast-path calls can skip.
         self._update_push_hash()
 
+        # Step 5: push the remote cookie SECOND (soft failure).
         try:
-            DeviceCookie.destroy_locally(self._data_dir)
-            self._push_cookie(device_id)
+            self._remote.push_cookie(
+                json.dumps(
+                    {
+                        "device_uuid": device_id,
+                        "device_specifier": specifier,
+                        "staging_hash": staging_hash,
+                        "seq": seq,
+                    }
+                ).encode("utf-8")
+            )
         except Exception as exc:
-            # Cookie failure is non-critical. Next check_and_sync will
-            # trigger a cookie mismatch → reconcile, which pulls the
-            # updated blob and creates a fresh cookie.
             logger.warning("Device cookie push failed: %s", exc)
 
         self._last_push_at = int(time.time() * 1000)
 
     def _push_cookie(self, device_id: str):
-        """Create a fresh device cookie and push it to remote.
+        """Create a fresh device cookie (with hash + seq) and push it to remote.
 
         Only write operations that produce new staging data should call this.
         Sync-only operations (ph sync) must NOT push the cookie
@@ -1232,7 +1329,12 @@ class StagingService:
         Args:
             device_id: This device's UUID.
         """
-        remote_cookie = DeviceCookie.create(device_id, self._data_dir)
+        staging_hash = self._compute_canonical_staging_hash(device_id)
+        existing = self._read_local_cookie_meta() or {}
+        seq = DeviceCookie.next_seq(existing.get("last_seen_seq"))
+        remote_cookie = DeviceCookie.create(
+            device_id, self._data_dir, staging_hash, seq
+        )
         if remote_cookie is not None:
             cookie_bytes = json.dumps(remote_cookie).encode("utf-8")
             self._remote.push_cookie(cookie_bytes)

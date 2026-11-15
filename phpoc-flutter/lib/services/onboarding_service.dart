@@ -859,7 +859,12 @@ class OnboardingService with DecryptHelpers {
             'activity_status': row['activity_status'],
             'activity': jsonEncode(activityData),
             'updated_at': DateTime.now().millisecondsSinceEpoch,
-            'committed': activityData['committed'] ?? false,
+            // Preserve the row-level committed flag: committed is true when
+            // EITHER the activity blob OR the existing top-level flag says so
+            // (matches _rowIsCommitted). A backfill must not downgrade a
+            // top-level-committed row to uncommitted.
+            'committed': activityData['committed'] == true ||
+                row['committed'] == true,
           });
           updated++;
         }

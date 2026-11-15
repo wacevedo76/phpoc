@@ -24,6 +24,12 @@ class DeviceCookie {
     return _bytesToHex(bytes);
   }
 
+  /// Mint a fresh 16-byte specifier (public — ADR-034 P2 mutation path).
+  ///
+  /// Mutation pushes must stamp a brand-new cookie without going through
+  /// [create], which hard-codes a `staging_hash: null` / `seq: 0` baseline.
+  static String generateSpecifier() => _generateSpecifier();
+
   // ── Cookie lifecycle ──────────────────────────────────────────
 
   /// Create a new device cookie.

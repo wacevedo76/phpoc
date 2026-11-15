@@ -40,7 +40,7 @@
  */
 
 import { DeviceCookie } from './cookie.js';
-import { RemoteSync, BLOB_KEY_MISMATCH, dtoToCanonicalRow } from './remote_sync.js';
+import { RemoteSync, BLOB_KEY_MISMATCH, dtoToCanonicalRow, computeStagingHash } from './remote_sync.js';
 import { mergeRows, remoteWins } from './row_sync.js';
 import { LocalCache } from './local_cache.js';
 import { LedgerChain } from '../ledger/chain.js';
@@ -478,13 +478,62 @@ export class SyncService {
     try {
       const localCookie = await this._storage.get(LOCAL_COOKIE);
       if (!localCookie?.device_specifier) return;
+      // Preserve every existing field (including last_seen_hash/last_seen_seq)
+      // and only bump creation_time. A read/check tick must never drop the
+      // recorded mutation baseline (ADR-034 P2, F17).
       await this._storage.set(LOCAL_COOKIE, {
-        device_specifier: localCookie.device_specifier,
+        ...localCookie,
         creation_time: Date.now(),
       });
     } catch {
       // Non-critical
     }
+  }
+
+  /**
+   * Recompute the key-independent staging hash (ADR-034 P2).
+   *
+   * SHA-256 over the canonical non-committed rows of the current local
+   * staging — byte-identical across CLI/Web/Flutter. ``now=0`` keeps the
+   * digest deterministic: captured DTOs always carry an explicit
+   * ``updated_at`` + ``device_uuid``.
+   *
+   * @param {string} deviceId - Fallback device UUID.
+   * @returns {Promise<string>} 64-char lowercase hex SHA-256 digest.
+   * @private
+   */
+  async _computeCanonicalStagingHash(deviceId) {
+    const entries = await this._local.readEntries();
+    const rows = entries.map((e) => dtoToCanonicalRow(e, deviceId, 0));
+    return computeStagingHash(rows);
+  }
+
+  /**
+   * Update the LOCAL cookie with a fresh hash + seq, keeping the specifier.
+   *
+   * Bumps ``creation_time``, sets ``last_seen_hash`` + ``last_seen_seq``, and
+   * preserves the existing ``device_specifier`` (I5 — no re-roll on a normal
+   * mutation). Generates a fresh specifier only when no cookie exists yet.
+   *
+   * @param {string} stagingHash
+   * @param {number} seq
+   * @returns {Promise<string>} The effective device_specifier.
+   * @private
+   */
+  async _writeMutationLocalCookie(stagingHash, seq) {
+    const existingCookie = (await this._storage.get(LOCAL_COOKIE)) || {};
+    let specifier = existingCookie.device_specifier;
+    if (!specifier) {
+      specifier = this._crypto.generateDeviceSpecifier();
+    }
+    await this._storage.set(LOCAL_COOKIE, {
+      ...existingCookie,
+      device_specifier: specifier,
+      creation_time: Date.now(),
+      last_seen_hash: stagingHash,
+      last_seen_seq: seq,
+    });
+    return specifier;
   }
 
   /**
@@ -504,6 +553,26 @@ export class SyncService {
     if (mk) {
       await this.pushBlobOnly(mk);
     }
+
+    // DS5: every blob push (including the fast-path pending-write push)
+    // carries a fresh canonical staging_hash + bumped seq in the remote
+    // cookie, so a peer always observes the new baseline (ADR-034 P2, F16).
+    try {
+      const deviceId = await this._getDeviceId() || 'unknown';
+      const stagingHash = await this._computeCanonicalStagingHash(deviceId);
+      const existingCookie = await this._storage.get(LOCAL_COOKIE);
+      const seq = DeviceCookie.nextSeq(existingCookie?.last_seen_seq);
+      const specifier = await this._writeMutationLocalCookie(stagingHash, seq);
+      await this._pushRemoteCookie({
+        device_uuid: deviceId,
+        device_specifier: specifier,
+        staging_hash: stagingHash,
+        seq,
+      });
+    } catch {
+      // Cookie push is non-critical
+    }
+
     await this._touchLocalCookie();
   }
 
@@ -961,14 +1030,18 @@ export class SyncService {
       // Non-critical — rebuildable from entries
     }
 
-    // Create new device cookie (fresh specifier, local + remote)
+    // Create new device cookie (fresh specifier + hash + seq, local + remote)
     try {
+      const existingCookie = await this._storage.get(LOCAL_COOKIE);
+      const stagingHash = await this._computeCanonicalStagingHash(localDeviceUuid);
+      const seq = DeviceCookie.nextSeq(existingCookie?.last_seen_seq);
       await DeviceCookie.destroyLocally(this._storage);
       this._deviceId = null; // Invalidate cached deviceId
       const remoteCookie = await DeviceCookie.create(
         localDeviceUuid,
         this._storage,
-        this._crypto
+        this._crypto,
+        { stagingHash, seq }
       );
       if (remoteCookie) {
         await this._pushRemoteCookie(remoteCookie);
@@ -1093,37 +1166,33 @@ export class SyncService {
     const entries = await this._local.readEntries();
     const deviceId = await this._getDeviceId() || 'unknown';
 
-    // Push blob FIRST
-    await this._remote.pushBlob(entries, deviceId, masterKeyHex);
+    // ADR-034 P2 mutation flow:
+    //   1. Recompute the key-independent staging_hash over canonical rows.
+    //   2. Bump seq from the local cookie's last_seen_seq.
+    //   3. Update the LOCAL cookie BEFORE any network push (I7 fail-open).
+    const stagingHash = await this._computeCanonicalStagingHash(deviceId);
+    const existingCookie = await this._storage.get(LOCAL_COOKIE);
+    const seq = DeviceCookie.nextSeq(existingCookie?.last_seen_seq);
+    const specifier = await this._writeMutationLocalCookie(stagingHash, seq);
+
+    // Push blob FIRST (fail-open on offline — the local cookie already holds
+    // the new baseline so a later checkAndSync retries the blob).
+    try {
+      await this._remote.pushBlob(entries, deviceId, masterKeyHex);
+    } catch (err) {
+      console.warn('Staging blob push failed (offline):', err.message);
+      this._lastPushAt = Date.now();
+      return;
+    }
 
     // Push cookie SECOND (soft failure)
     try {
-      // Reuse existing device specifier when available — prevents
-      // re-rolling on every same-device write which causes spurious
-      // cookie mismatches for the CLI.
-      const existingCookie = await this._storage.get(LOCAL_COOKIE);
-      let specifier;
-
-      if (existingCookie?.device_specifier) {
-        // Same-device write — reuse existing specifier, only update creation_time
-        specifier = existingCookie.device_specifier;
-        await this._storage.set(LOCAL_COOKIE, {
-          device_specifier: specifier,
-          creation_time: Date.now(),
-        });
-      } else {
-        // First push after onboarding/re-auth — generate new specifier
-        const remoteCookie = await DeviceCookie.create(
-          deviceId, this._storage, this._crypto
-        );
-        specifier = remoteCookie?.device_specifier;
-      }
-
-      // Push remote cookie with the specifier (old or new).
-      // Remote format: {device_uuid, device_specifier} — no creation_time.
-      if (specifier) {
-        await this._pushRemoteCookie({ device_uuid: deviceId, device_specifier: specifier });
-      }
+      await this._pushRemoteCookie({
+        device_uuid: deviceId,
+        device_specifier: specifier,
+        staging_hash: stagingHash,
+        seq,
+      });
     } catch (err) {
       console.warn('Device cookie push failed:', err.message);
     }

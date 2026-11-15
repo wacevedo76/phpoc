@@ -4,8 +4,8 @@
 > **Purpose:** Blueprint of all test assertions needed for the P2 go/no-go gate — the mutation
 > flow (recompute `staging_hash`, update the local cookie, bump `seq`, preserve blob-before-cookie)
 > and the specifier-stability cleanup (I5) across CLI / Web / Flutter.
-> **Status:** 🔜 Phase 1 (test exploration)
-> **Next Phase:** Phase 2 (RED — test definition)
+> **Status:** ✅ Phases 1–3 COMPLETE (2026-10-08) — all 28 assertions (F1–F24, H1–H4) GREEN across CLI/Web/Flutter + full regressions clean (Python 2759/2skip · Web vitest 181/1skip · Flutter 2208/4skip).
+> **Next Phase:** Phase 4 (REFACTOR — code review)
 
 ---
 

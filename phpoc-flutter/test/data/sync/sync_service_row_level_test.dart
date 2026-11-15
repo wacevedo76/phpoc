@@ -604,6 +604,32 @@ void main() {
       await h.close();
     });
 
+    // B6b — regression: row-level committed flag without blob flag
+    test('B6b: top-level committed=true (blob lacking the flag) is surfaced '
+        'as committed in getEntries DTO (stale-staging fix)', () async {
+      final h = await _makeRowSync();
+
+      // A row whose activity blob has NO `committed` field but whose row-level
+      // flag is true — the exact state produced by mergeEntries' irreversible
+      // `winner['committed'] = true`. The Sync/History UI must still classify
+      // it as committed (OR logic matching `_rowIsCommitted`).
+      await h.addRow(
+        activityId: 'houseTidying',
+        status: 'ended',
+        title: 'House Tidying',
+        committed: true,
+      );
+
+      final entries = await h.svc.getEntries();
+      expect(entries.length, 1);
+      expect(entries.first['committed'], isTrue,
+          reason: 'Row with top-level committed=true must be surfaced as '
+              'committed even when the activity blob lacks the flag');
+      expect(entries.first['title'], 'House Tidying');
+
+      await h.close();
+    });
+
     // B7
     test('B7: remote ended wins over local active on updated_at tie '
         '(terminal-state rule)', () async {
