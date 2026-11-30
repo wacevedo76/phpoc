@@ -11,6 +11,15 @@
 > **Completed milestones (archived):** `docs/planning/archive/` (…2026-08-29, **2026-10-08**)
 > **⚠️ Do NOT run `node --test` over the whole `phpoc-web/test/` dir** (71-min hang): `c2_live_rekey.mjs`/`c2_cli_rekey_verify.mjs` are stdin-driven Python subprocess helpers, `c2_fixture_gen.mjs` is a CLI generator. Run Node tests individually (`node test/<name>.mjs`) + `npx vitest run` for `.test.mjs` components.
 
+## 🎯 ACTIVE INVESTIGATION — pick up here (cross-client ledger stale-detection)
+
+User requested an architectural/functional change **before** the SESSION_HANDOFF/BACKLOG issues: a mechanism to detect + reconcile local↔remote ledger state so the ledger stops going stale when switching CLI/Web/Flutter clients. **No code written yet — findings only.**
+
+- **Finding:** the state-check mechanism **already exists** — the plaintext `ledger/hash_index.json` (+ `.sha256`, array of block seals). `compare_hash_indexes` (Python `domain/ledger/remote_sync.py`, Web `phpoc-web/src/sync/hash_index.js`) already returns `none/linear_remote/linear_local/divergent/genesis_mismatch`.
+- **Gap:** Flutter's freshness check is length-only (misses same-length divergence); Web's handoff pull is length-gated; no unified cross-client "check state" primitive.
+- **Full findings + 5 open clarifying questions + recommended direction:** `docs/planning/CROSS_CLIENT_LEDGER_STATE_CHECK_PLAN.md` ← **read first**.
+- **Next step:** get answers to the 5 questions (or proceed with the recommended direction), then read `docs/design/TOP_LEVEL_DIRECTIVES.md` (D1–D11) before any code change.
+
 ## Current State
 - **Branch:** `Flutter-features_and_ux` · last commit `537c5c6` (refactor(staging): ADR-034 P2 mutation-flow wiring — Phase 4)
 - **ADR-034 P2 mutation-flow wiring — COMPLETE (4-phase TDD, committed):** Phase 3 (GREEN) `fb48737` + Phase 4 (REFACTOR) `537c5c6`. All 28 assertions (F1–F24 + H1–H4) GREEN. Next ADR-034 phases deferred: P3 read-flow hash gate, P4 polling removal + hash unification, P5 live Worker CAS E2E (⚠️ overlaps SR-05). Blueprint `docs/planning/STAGING_MUTATION_WIRING_PHASE1.md`.

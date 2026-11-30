@@ -316,6 +316,7 @@ Key test files:
 | `../spec/PHPSPEC.md` | Block structure, encryption, chain validation spec |
 | `../planning/WEB_ROADMAP.md` | Web/mobile build log — completed steps, bugs found, test plans |
 | `../../SESSION_HANDOFF.md` | Context restoration anchor — session-level snapshot |
+| `../planning/CROSS_CLIENT_LEDGER_STATE_CHECK_PLAN.md` | 🔍 **INVESTIGATION (2026-12)** — cross-client ledger stale-detection: user's 4-point directive, existing hash-index mechanism, gap analysis, 5 open clarifying questions |
 | `../planning/LEDGER_MERGE_PYTHON_PORT.md` | 🔜 **ACTIVE** — TDD test spec for Python LedgerMerge port: 41 tests across 10 groups (A–J), helper inventory, 7-step algorithm reference |
 | `../planning/ROADMAP.md` | Migration arc (CLI → Browser → Flutter) + feature roadmap |
 | `../planning/BACKLOG.md` | Paused issues |
