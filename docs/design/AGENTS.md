@@ -11,8 +11,9 @@ Architectural Decision Records (ADRs), design goals, cross-platform architecture
 - `DESIGN_MULTI_DEVICE_SESSION.md` — Multi-device session architecture
 - `ARCHITECTURAL_MIGRATION_STRATEGY.md` — Historical 7-phase migration record (complete)
 - `workflows/` — User-facing and system workflow specifications (phpoc_cli/ and web/)
-- `flaws/ISSUES_TO_ADDRESS.md` — Guiding document: 17 design flaws organized by severity with dependency graph and recommended attack order
+- `flaws/ISSUES_TO_ADDRESS.md` — Guiding document: 17 design flaws organized by severity with dependency graph and recommended attack order, plus index of the 8 Security & Compatibility Review findings (SR-01…SR-08)
 - `flaws/PHPSPEC-Design_Flaws.md` — Brutally honest assessment of PHPSPEC design conflicts and weaknesses
+- `flaws/SR-01_AUTH_TAG_FALLTHROUGH.md` … `flaws/SR-08_GENESIS_REPLACEMENT_RESEAL.md` — 8 Security & Compatibility Review findings (confirmed 2026-11-16), one lifecycle doc per finding
 - `FLUTTER_ARCHITECTURE.md` — Flutter mobile architecture: comparative analysis (web vs CLI), state management (Riverpod), navigation (go_router), data layer (SQLite/drift), flutter_rust_bridge integration, project structure, screen inventory (2026-07-17)
 - `FLUTTER_AXIOMS.md` — 31 axioms for Flutter app development organized into 6 categories: Protocol (A1–A8), Architecture (B1–B6), State Management (C1–C5), Data (D1–D6), Development (E1–E6), Decision (F1–F6). Quick-reference card with 20 yes/no checks before writing code. (2026-07-17)
 - `TOP_LEVEL_DIRECTIVES.md` — Binding principles (D1–D11) read first for every architectural discussion. Referenced by `SESSION_HANDOFF.md`.

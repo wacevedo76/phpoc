@@ -99,6 +99,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         _uncommittedEntries = entries
             .where((e) => e['is_active'] != true && e['committed'] != true)
             .toList();
+        FormatUtils.sortEntriesMostRecentFirst(_uncommittedEntries);
         _isLoading = false;
       });
     }

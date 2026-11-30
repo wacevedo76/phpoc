@@ -209,12 +209,8 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
           return db.compareTo(da);
         });
       } else {
-        // By time: earliest first (start_epoch ascending)
-        entries.sort((a, b) {
-          final sa = a['start_epoch'] as int? ?? 0;
-          final sb = b['start_epoch'] as int? ?? 0;
-          return sa.compareTo(sb);
-        });
+        // By time: most recent first (start_epoch descending, activity_id tiebreak)
+        FormatUtils.sortEntriesMostRecentFirst(entries);
       }
     }
 

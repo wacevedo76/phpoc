@@ -4,7 +4,7 @@
 > design flaws in the PHPOC system. This document guides planning for
 > elimination or mitigation of each issue.
 >
-> **Last updated:** 2026-07-18 (all issues resolved — see BACKLOG.md)
+> **Last updated:** 2026-11-16 (added Security & Compatibility Review findings SR-01…SR-08)
 > **Sources:** `docs/spec/PHPSPEC.md` v0.3.0, `docs/design/DESIGN_GOALS.md`,
 > `docs/design/ARCHITECTURAL_DECISIONS.md`,
 > `docs/design/CROSS_PLATFORM_ARCHITECTURAL_DECISIONS.md`,
@@ -21,6 +21,26 @@
 | **High** | 🟠 | Significant architectural weakness, misleads implementers, undermines key design goals, or creates an integrity gap |
 | **Medium** | 🟡 | Real problem with limited blast radius, acknowledged trade-off, or documentation quality failure |
 | **Low** | 🟢 | Cosmetic, editorial, naming, or justification issues — no security impact |
+
+---
+
+## Security & Compatibility Review Findings (2026-11-16)
+
+Confirmed by source-level review against the codebase (SR-01…SR-08). Each finding
+has its own lifecycle document in this directory:
+
+| ID | Severity | Title | Document |
+|----|----------|-------|----------|
+| SR-01 | 🔴 Critical | Auth-tag failure falls through to unauthenticated decryption | [`SR-01_AUTH_TAG_FALLTHROUGH.md`](SR-01_AUTH_TAG_FALLTHROUGH.md) |
+| SR-02 | 🟠 High | Per-field encryption collapses to a single boolean | [`SR-02_FIELD_ENCRYPTION_COLLAPSE.md`](SR-02_FIELD_ENCRYPTION_COLLAPSE.md) |
+| SR-03 | 🟠 High | Web persists the raw recovery seed in IndexedDB | [`SR-03_WEB_SEED_INDEXEDDB.md`](SR-03_WEB_SEED_INDEXEDDB.md) |
+| SR-04 | 🟠 High | PDK salt derivation diverges across clients | [`SR-04_PDK_SALT_DIVERGENCE.md`](SR-04_PDK_SALT_DIVERGENCE.md) |
+| SR-05 | 🟠 High | Remote staging writes lack atomic compare-and-swap | [`SR-05_STAGING_CAS_MISSING.md`](SR-05_STAGING_CAS_MISSING.md) |
+| SR-06 | 🟠 High | Flutter genesis seal vs stored `data_enc` mismatch | [`SR-06_GENESIS_SEAL_MISMATCH.md`](SR-06_GENESIS_SEAL_MISMATCH.md) |
+| SR-07 | 🟠 High (deployment-dependent) | Worker fails open when the API key is unset | [`SR-07_WORKER_FAIL_OPEN.md`](SR-07_WORKER_FAIL_OPEN.md) |
+| SR-08 | 🟠 High (latent) | Genesis replacement rewires `prev_hash` without re-sealing | [`SR-08_GENESIS_REPLACEMENT_RESEAL.md`](SR-08_GENESIS_REPLACEMENT_RESEAL.md) |
+
+**Recommended attack order:** SR-01 → SR-04 → SR-06 → SR-03 → SR-05 → SR-07 → SR-02 → SR-08.
 
 ---
 

@@ -104,4 +104,18 @@ class FormatUtils {
         '-${dt.month.toString().padLeft(2, '0')}'
         '-${dt.day.toString().padLeft(2, '0')}';
   }
+
+  /// Sort staging entry DTOs most-recent-first by `start_epoch` (descending),
+  /// tie-broken by `activity_id` (ascending) for a deterministic order.
+  static void sortEntriesMostRecentFirst(List<Map<String, dynamic>> entries) {
+    entries.sort((a, b) {
+      final sa = a['start_epoch'] as int? ?? 0;
+      final sb = b['start_epoch'] as int? ?? 0;
+      final byTime = sb.compareTo(sa);
+      if (byTime != 0) return byTime;
+      final ia = (a['activity_id'] as String?) ?? '';
+      final ib = (b['activity_id'] as String?) ?? '';
+      return ia.compareTo(ib);
+    });
+  }
 }

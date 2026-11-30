@@ -17,6 +17,7 @@
 
 ## Immediate Next Steps 🎯
 - **🎯 ADR-034 P2 mutation flow — Phase 4 (REFACTOR):** resolve the 4 Phase-3 review points (Web bare `Date.now()` vs Python/Flutter monotonic `creation_time` guard; Python private `_generate_specifier()` vs Flutter public `generateSpecifier()`; verify fast-path DS5 hash semantics; investigate `testdata/c2_*` ciphertext churn). Then DOX pass + ask user before committing. Blueprint `docs/planning/STAGING_MUTATION_WIRING_PHASE1.md`.
+- **🔜 CLI restore-from-cloud ↔ Flutter parity — Phase 1 DONE (blueprint):** `docs/planning/CLI_RESTORE_CLOUD_FLUTTER_PARITY_PHASE1.md` (29 assertions, groups A/C/D/E; WI-1 validation, WI-2 fail-open+`RestoreResult`, WI-3 genesis-preservation **decision-gated**, WI-4 device identity — already minted, just guarantee fail-open). Next: resolve WI-3 (option (a) Flutter-style vault-seed — needs ADR vs (b) keep re-seal), then Phase 2 (RED) for WI-1 → WI-2 → WI-4.
 - **🔜 Commonplace web port — Slice 6 (shared key-rotation, hard-only) — Flutter Phase 2 (RED):** define the 48 hard-only assertions as tests. Blueprint `docs/planning/flutter/COMMONPLACE_BOOK_KEY_ROTATION_PHASE1.md`.
 
 ## Known Issues

@@ -66,6 +66,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
       _uncommittedEntries = entries
           .where((e) => e['is_active'] != true && e['committed'] != true)
           .toList();
+      FormatUtils.sortEntriesMostRecentFirst(_uncommittedEntries);
     });
   }
 
