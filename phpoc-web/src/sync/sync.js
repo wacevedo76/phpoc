@@ -481,9 +481,13 @@ export class SyncService {
       // Preserve every existing field (including last_seen_hash/last_seen_seq)
       // and only bump creation_time. A read/check tick must never drop the
       // recorded mutation baseline (ADR-034 P2, F17).
+      const nowMs = Date.now();
+      const oldMs = localCookie.creation_time || 0;
       await this._storage.set(LOCAL_COOKIE, {
         ...localCookie,
-        creation_time: Date.now(),
+        // Strictly-increasing creation_time (parity with Python/Flutter) so
+        // two ticks within one clock ms still extend the TTL monotonically.
+        creation_time: nowMs <= oldMs ? oldMs + 1 : nowMs,
       });
     } catch {
       // Non-critical
@@ -526,10 +530,13 @@ export class SyncService {
     if (!specifier) {
       specifier = this._crypto.generateDeviceSpecifier();
     }
+    const nowMs = Date.now();
+    const oldMs = existingCookie.creation_time || 0;
     await this._storage.set(LOCAL_COOKIE, {
       ...existingCookie,
       device_specifier: specifier,
-      creation_time: Date.now(),
+      // Strictly-increasing creation_time (parity with Python/Flutter).
+      creation_time: nowMs <= oldMs ? oldMs + 1 : nowMs,
       last_seen_hash: stagingHash,
       last_seen_seq: seq,
     });
@@ -540,10 +547,10 @@ export class SyncService {
    * Push local blob and touch cookie on fast path.
    *
    * Called when local and remote cookie specifiers match (same device
-   * session). Pushes the local staging blob to remote, then touches
-   * the local cookie to extend TTL. The device_specifier is never
-   * regenerated — same device, same specifier. The remote cookie is
-   * never pushed (it already has the matching specifier).
+   * session). Pushes the local staging blob to remote, then pushes the
+   * remote cookie carrying the fresh canonical staging_hash + bumped seq
+   * (DS5), and finally touches the local cookie to extend TTL. The
+   * device_specifier is never regenerated — same device, same specifier.
    *
    * @param {object} localCookie
    * @private

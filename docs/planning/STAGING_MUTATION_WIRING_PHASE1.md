@@ -4,8 +4,34 @@
 > **Purpose:** Blueprint of all test assertions needed for the P2 go/no-go gate — the mutation
 > flow (recompute `staging_hash`, update the local cookie, bump `seq`, preserve blob-before-cookie)
 > and the specifier-stability cleanup (I5) across CLI / Web / Flutter.
-> **Status:** ✅ Phases 1–3 COMPLETE (2026-10-08) — all 28 assertions (F1–F24, H1–H4) GREEN across CLI/Web/Flutter + full regressions clean (Python 2759/2skip · Web vitest 181/1skip · Flutter 2208/4skip).
-> **Next Phase:** Phase 4 (REFACTOR — code review)
+> **Status:** ✅ Phases 1–4 COMPLETE — all 28 assertions (F1–F24, H1–H4) GREEN across CLI/Web/Flutter + full regressions clean (Python 2759/2skip · Web vitest 181/1skip · Flutter 2208/4skip). Phase 3 (GREEN) committed `fb48737`; Phase 4 (REFACTOR) resolved the four Phase-3 review points (see below).
+
+## Phase 4 (REFACTOR) — findings (2026-11-15)
+
+Resolved the four Phase-3 review points:
+
+1. **Web bare `Date.now()`** — added the strict-monotonic `creation_time` guard
+   (`now <= old ? old + 1 : now`) to both `_touchLocalCookie()` and
+   `_writeMutationLocalCookie()` in `phpoc-web/src/sync/sync.js`, matching Python
+   `_touch_local_cookie()`/`_write_mutation_local_cookie()` and Flutter
+   `_writeMutationLocalCookie()`.
+2. **Python private `_generate_specifier()`** — promoted a public
+   `DeviceCookie.generate_specifier()` (mirrors Flutter `generateSpecifier()`);
+   `StagingService` now calls the public entry point instead of the private one.
+3. **Fast-path DS5 hash semantics** — verified `_push_on_fast_path()` /
+   `_pushOnFastPath()` push the canonical hash + bumped `seq` (not a
+   specifier-only `push_blob_only`); corrected the stale docstrings that still
+   claimed "the remote cookie is never pushed."
+4. **`testdata/c2_*` ciphertext churn** — benign and non-reproducible: the wire
+   fixtures are regenerated on every test run with fresh random salt/nonce
+   (`crypto.encrypt`) and a fresh re-key seed (`renew_seed()`), so committed
+   bytes legitimately change. Not a semantic diff.
+
+Also fixed (found during review): Flutter `_touchLocalCookie()` was dropping
+`last_seen_hash`/`last_seen_seq` (and not applying the monotonic guard) on every
+read/check tick — a read fast-path that poisoned the mutation baseline (I4/F17).
+It now preserves all fields and bumps `creation_time` monotonically, matching
+Python/Web.
 
 ---
 

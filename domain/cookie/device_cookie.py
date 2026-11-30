@@ -67,6 +67,16 @@ class DeviceCookie:
         return os.urandom(16).hex()
 
     @staticmethod
+    def generate_specifier() -> str:
+        """Mint a fresh 32-char hex device specifier (public — ADR-034 P2).
+
+        Mutation pushes must stamp a brand-new cookie without going through
+        :meth:`create`, which hard-codes a ``staging_hash=None``/``seq=0``
+        baseline. Mirrors Flutter ``DeviceCookie.generateSpecifier``.
+        """
+        return DeviceCookie._generate_specifier()
+
+    @staticmethod
     def _write_meta(data_dir: Path, local_cookie: Dict[str, Any]) -> None:
         """Write the local cookie (``device_cookie.meta``) to disk.
 

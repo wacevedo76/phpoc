@@ -1115,10 +1115,14 @@ class SyncService {
   Future<void> _touchLocalCookie() async {
     final localCookie = await storage.get('cookie');
     if (localCookie is Map && localCookie['device_specifier'] != null) {
-      await storage.set('cookie', {
-        'device_specifier': localCookie['device_specifier'],
-        'creation_time': DateTime.now().millisecondsSinceEpoch,
-      });
+      // Preserve every existing field (including last_seen_hash/last_seen_seq)
+      // and only bump creation_time — a read/check tick must never drop the
+      // recorded mutation baseline (ADR-034 P2, I4/F17 parity with Python/Web).
+      final existing = Map<String, dynamic>.from(localCookie);
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final oldMs = (existing['creation_time'] as int?) ?? 0;
+      existing['creation_time'] = nowMs <= oldMs ? oldMs + 1 : nowMs;
+      await storage.set('cookie', existing);
       return;
     }
     final deviceId = _getDeviceUuid();

@@ -560,7 +560,7 @@ class StagingService:
         existing = self._read_local_cookie_meta() or {}
         specifier = existing.get("device_specifier")
         if not specifier:
-            specifier = DeviceCookie._generate_specifier()
+            specifier = DeviceCookie.generate_specifier()
         now_ms = int(time.time() * 1000)
         old_ms = existing.get("creation_time", 0)
         if now_ms <= old_ms:
@@ -585,8 +585,10 @@ class StagingService:
         pull the remote blob, merge, and push the reconciled result.
 
         The device_specifier is never regenerated — same device, same
-        specifier. The remote cookie is never pushed (it already has the
-        matching specifier).
+        specifier. When a blob push happens (DS5), the remote cookie is also
+        pushed carrying the fresh canonical ``staging_hash`` + bumped ``seq``
+        so a peer observes the new baseline (it does NOT just re-push the
+        specifier-only cookie).
 
         Args:
             local_cookie: The local cookie dict (device_specifier, creation_time).

@@ -2853,7 +2853,7 @@ ended state wins over `active`/`paused` copies from any other device, regardless
 ## ADR-034: Staging Change Detection + Cookie Write-Arbitration — `staging_hash` + `seq` in the Device Cookie
 
 **Date:** 2026-09
-**Status:** ✅ Decided (2026-09) — design doc `docs/design/STAGING_CHANGE_DETECTION_DESIGN.md`; implementation not started.
+**Status:** ✅ Decided (2026-09) — design doc `docs/design/STAGING_CHANGE_DETECTION_DESIGN.md`; **implemented** (P0 parity gate → P1 cookie schema + Worker CAS → P2 mutation-flow wiring + specifier stability I5, 4-phase TDD). Phase 3 GREEN committed `fb48737`; Phase 4 REFACTOR done 2026-11-15. Blueprint `docs/planning/STAGING_MUTATION_WIRING_PHASE1.md`.
 **Amended (2026-09):** merged with the previously-separate convergence-plan C4 (`seq` + Worker CAS) so the device cookie is migrated **once** — `staging_hash` (change detection) and `seq` (write arbitration) land in the same schema change.
 
 ### Context
@@ -2938,7 +2938,7 @@ human-paced).
   (the cookie is a single-owner singleton, so one global counter suffices — resolves the
   previously-open D-C4-1). A writer sets `seq = last_seen_seq + 1` (from its last pull/claim);
   a `409` triggers re-pull + re-merge + one retry (or reauth if ownership changed).
-- **Not started:** implementation + parity vectors are the next step.
+- **Implemented:** P0 (canonical `staging_hash` + parity vectors V1–V4), P1 (cookie schema + Worker CAS), P2 (mutation-flow wiring + specifier-stability I5) — 4-phase TDD complete (Phase 3 GREEN `fb48737`, Phase 4 REFACTOR 2026-11-15). Remaining: P3 read-flow hash gate, P4 polling removal + hash unification, P5 live Worker CAS E2E (all deferred out of P2 scope in the blueprint).
 
 ### Related
 

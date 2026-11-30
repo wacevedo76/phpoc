@@ -12,12 +12,12 @@
 > **⚠️ Do NOT run `node --test` over the whole `phpoc-web/test/` dir** (71-min hang): `c2_live_rekey.mjs`/`c2_cli_rekey_verify.mjs` are stdin-driven Python subprocess helpers, `c2_fixture_gen.mjs` is a CLI generator. Run Node tests individually (`node test/<name>.mjs`) + `npx vitest run` for `.test.mjs` components.
 
 ## Current State
-- **Branch:** `Flutter-features_and_ux` · last commit `a91fa24` (docs: SR findings + CLI restore parity blueprint + Flutter entry sort)
-- **ACTIVE — ADR-034 P2 mutation-flow wiring:** Phase 3 (GREEN) **committed** (`fb48737`) — all 28 assertions (F1–F24 + H1–H4) GREEN (Python 11/11 · Web 9/9 · Flutter 8/8); full regressions clean. Next: **Phase 4 (REFACTOR)**. Blueprint `docs/planning/STAGING_MUTATION_WIRING_PHASE1.md`.
+- **Branch:** `Flutter-features_and_ux` · last commit `537c5c6` (refactor(staging): ADR-034 P2 mutation-flow wiring — Phase 4)
+- **ADR-034 P2 mutation-flow wiring — COMPLETE (4-phase TDD, committed):** Phase 3 (GREEN) `fb48737` + Phase 4 (REFACTOR) `537c5c6`. All 28 assertions (F1–F24 + H1–H4) GREEN. Next ADR-034 phases deferred: P3 read-flow hash gate, P4 polling removal + hash unification, P5 live Worker CAS E2E (⚠️ overlaps SR-05). Blueprint `docs/planning/STAGING_MUTATION_WIRING_PHASE1.md`.
 - **Test creds:** `TEST_CREDENTIALS.md` (gitignored) — canonical source for Worker URL / API key / test ledger.
 
 ## Immediate Next Steps 🎯
-- **🎯 ADR-034 P2 mutation flow — Phase 4 (REFACTOR):** resolve the 4 Phase-3 review points (Web bare `Date.now()` vs Python/Flutter monotonic `creation_time` guard; Python private `_generate_specifier()` vs Flutter public `generateSpecifier()`; verify fast-path DS5 hash semantics; investigate `testdata/c2_*` ciphertext churn). Then DOX pass + ask user before committing. ⚠️ overlaps SR-05 (Worker atomic-CAS gap that ADR-034's `seq`/CAS only partially covers).
+- **🔜 ADR-034 P3 read-flow hash gate** (group G: `check_and_sync`/`_fastPath*` — equal → skip blob; different → pull+merge; missing → full pull+merge) — next ADR-034 phase after P2 mutation-flow wiring (COMPLETE, committed `537c5c6`). Then P4 polling removal + hash unification, P5 live Worker CAS E2E (⚠️ overlaps SR-05).
 - **🔜 CLI restore-from-cloud ↔ Flutter parity — Phase 1 DONE (blueprint):** `docs/planning/CLI_RESTORE_CLOUD_FLUTTER_PARITY_PHASE1.md` (29 assertions, groups A/C/D/E; WI-1 validation, WI-2 fail-open+`RestoreResult`, WI-3 genesis-preservation **decision-gated**, WI-4 device identity). Next: resolve WI-3 (option (a) Flutter-style vault-seed — needs ADR vs (b) keep re-seal), then Phase 2 (RED) for WI-1 → WI-2 → WI-4. ⚠️ WI-3 relates to SR-06/SR-08 (genesis) + SR-04 (PDK salt on restore).
 - **🔜 Commonplace web port — Slice 6 (shared key-rotation, hard-only) — Flutter Phase 2 (RED):** define the 48 hard-only assertions as tests. Blueprint `docs/planning/flutter/COMMONPLACE_BOOK_KEY_ROTATION_PHASE1.md`.
 
