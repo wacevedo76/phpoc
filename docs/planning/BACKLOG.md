@@ -1,15 +1,36 @@
 # PHPOC Backlog — Active Issue Queue
 
-> **Last updated:** 2026-08-28
-> **Sources consolidated:** `docs/design/flaws/ISSUES_TO_ADDRESS.md` (17 issues, 3 Critical / 5 High / 6 Medium / 3 Low),
+> **Last updated:** 2026-11-30
+> **Sources:** `docs/design/flaws/ISSUES_TO_ADDRESS.md` (17 I-issues + 8 SR findings),
 > `docs/design/flaws/PHPSPEC-Design_Flaws.md` (13 flaws + 4 observations).
-> Those files are retired — this document is the single queue.
+> This document is the single active queue; `ISSUES_TO_ADDRESS.md` remains the detailed index + lifecycle home for the SR findings.
 >
 > **Severity tiers** (from flaw documents): 🔴 Critical — 🟠 High — 🟡 Medium — 🟢 Low
 >
 > **Rule:** Every item here has a concrete next action. No "someday" items.
 > Phases are ordered — each phase unblocks the next.
 > Within each phase, items are ordered by severity (Critical → High → Medium → Low).
+
+---
+
+## 🔴 Security & Compatibility Review findings (SR-01…SR-08) — 2026-11-16
+
+Confirmed by source-level review against the codebase (external LLM review, independently confirmed). Lifecycle docs: `docs/design/flaws/SR-*.md`; index + recommended attack order: `docs/design/flaws/ISSUES_TO_ADDRESS.md`.
+
+| ID | Sev | Finding | Effort | Blocked by |
+|----|-----|---------|--------|------------|
+| SR-01 | 🔴 Critical | Auth-tag failure falls through to unauthenticated decryption (all three `decrypt()` impls) | Low–Med | — |
+| SR-02 | 🟠 High | Per-field encryption collapses to a single boolean (Flutter); selected fields stay plaintext in staging until commit | Med | — |
+| SR-03 | 🟠 High | Web persists raw recovery seed in IndexedDB (`phpoc_seed`) + debug `console.log` | Med | SR-04 |
+| SR-04 | 🟠 High | PDK salt diverges (Python per-user vs Web/Flutter fixed `"session-salt"`) | Med | — |
+| SR-05 | 🟠 High | Remote staging writes lack atomic CAS (`If-Match` not honored/absent from CORS) | Med | — |
+| SR-06 | 🟠 High | Flutter genesis seal vs stored `data_enc` mismatch (seals `date`, stores `{seed}`) | Med | — |
+| SR-07 | 🟠 High (deploy) | Worker fails open when `PHPOC_API_KEY` unset | Low | — |
+| SR-08 | 🟠 High (latent) | Genesis replacement rewires `prev_hash` without re-sealing | Low | — |
+
+**Recommended attack order:** SR-01 → SR-04 → SR-06 → SR-03 → SR-05 → SR-07 → SR-02 → SR-08.
+
+**Next action:** none started. Begin SR-01 (highest priority — breaks authenticated encryption on every client). No 4-phase TDD blueprints yet.
 
 ---
 
