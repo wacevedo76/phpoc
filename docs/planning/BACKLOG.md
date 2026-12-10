@@ -19,7 +19,7 @@ Confirmed by source-level review against the codebase (external LLM review, inde
 
 | ID | Sev | Finding | Effort | Blocked by |
 |----|-----|---------|--------|------------|
-| SR-01 | 🔴 Critical | Auth-tag failure falls through to unauthenticated decryption (all three `decrypt()` impls) | Low–Med | — |
+| SR-01 | ✅ Fixed | Auth-tag failure falls through to unauthenticated decryption (all three `decrypt()` impls) | Low–Med | — |
 | SR-02 | 🟠 High | Per-field encryption collapses to a single boolean (Flutter); selected fields stay plaintext in staging until commit | Med | — |
 | SR-03 | 🟠 High | Web persists raw recovery seed in IndexedDB (`phpoc_seed`) + debug `console.log` | Med | SR-04 |
 | SR-04 | 🟠 High | PDK salt diverges (Python per-user vs Web/Flutter fixed `"session-salt"`) | Med | — |
@@ -27,10 +27,11 @@ Confirmed by source-level review against the codebase (external LLM review, inde
 | SR-06 | 🟠 High | Flutter genesis seal vs stored `data_enc` mismatch (seals `date`, stores `{seed}`) | Med | — |
 | SR-07 | 🟠 High (deploy) | Worker fails open when `PHPOC_API_KEY` unset | Low | — |
 | SR-08 | 🟠 High (latent) | Genesis replacement rewires `prev_hash` without re-sealing | Low | — |
+| SR-09 | 🟡 Medium | Legacy short-format decrypt key-disambiguation heuristic is non-deterministic (~4% wrong plaintext / flaky F1) | Low | — |
 
 **Recommended attack order:** SR-01 → SR-04 → SR-06 → SR-03 → SR-05 → SR-07 → SR-02 → SR-08.
 
-**Next action:** none started. Begin SR-01 (highest priority — breaks authenticated encryption on every client). No 4-phase TDD blueprints yet.
+**Next action:** SR-01 ✅ fixed (2026-12-10, 4-phase TDD complete). Proceed to SR-04 (PDK salt divergence — blocks SR-03). SR-09 (🟡, filed 2026-12-10) is queued independently — low priority.
 
 ---
 

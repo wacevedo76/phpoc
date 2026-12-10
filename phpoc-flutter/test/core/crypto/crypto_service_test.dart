@@ -230,26 +230,51 @@ void main() {
       expect(c1, isNot(c2));
     });
 
-    // C4 — decrypt with wrong key throws
-    test('C4: decrypt with wrong key throws', () {
+    // C4 (E2) — decrypt with wrong key fails closed with the auth-tag error
+    test('C4 (E2): decrypt with wrong key throws CryptoException (auth tag mismatch)', () {
       const wrongMk = 'cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd';
       final ct = service.encrypt('secret', mkHex);
       expect(
         () => service.decrypt(ct, wrongMk),
-        throwsA(isA<Exception>()),
+        throwsA(isA<CryptoException>().having(
+          (e) => e.message, 'message', contains('Auth tag mismatch'))),
       );
     });
 
-    // C5 — tampered ciphertext fails decryption
-    test('C5: tampered ciphertext fails decrypt (auth tag mismatch)', () {
+    // C5 (E3) — tampered ciphertext fails closed (auth tag mismatch)
+    test('C5 (E3): tampered ciphertext fails decrypt (auth tag mismatch)', () {
       final ct = service.encrypt('important data', mkHex);
-      // Flip last hex char
+      // Flip a byte in the ciphertext region (after salt+nonce = 48 hex chars,
+      // before the trailing 64-hex-char auth tag).
+      final tampered = ct.substring(0, 48) +
+          (ct[48] == 'a' ? 'b' : 'a') +
+          ct.substring(49);
+      expect(
+        () => service.decrypt(tampered, mkHex),
+        throwsA(isA<CryptoException>().having(
+          (e) => e.message, 'message', contains('Auth tag mismatch'))),
+      );
+    });
+
+    // E4 — tampered auth tag fails closed (auth tag mismatch)
+    test('E4: tampered auth tag fails decrypt (auth tag mismatch)', () {
+      final ct = service.encrypt('tag tamper test', mkHex);
+      // Flip a byte inside the trailing 32-byte (64 hex char) auth tag.
       final tampered = ct.substring(0, ct.length - 1) +
           (ct[ct.length - 1] == 'a' ? 'b' : 'a');
       expect(
         () => service.decrypt(tampered, mkHex),
-        throwsA(isA<Exception>()),
+        throwsA(isA<CryptoException>().having(
+          (e) => e.message, 'message', contains('Auth tag mismatch'))),
       );
+    });
+
+    // F1 — legacy short no-tag (< 56 bytes) still decrypts
+    test('F1: legacy short no-tag ciphertext (< 56 bytes) decrypts', () {
+      final ct = service.encrypt('x', mkHex); // 16+8+1+32 = 57 bytes
+      final tagless = ct.substring(0, ct.length - 64); // strip tag → 25 bytes
+      expect(tagless.length, lessThan(112)); // 25 bytes = 50 hex chars < 56 B
+      expect(service.decrypt(tagless, mkHex), 'x');
     });
 
     // C6 — Unicode roundtrips correctly
@@ -276,25 +301,24 @@ void main() {
       expect(ct.length, greaterThan(48)); // min: salt(16) + nonce(8) + tag(32) → 56 * 2 hex
     });
 
-    // C9 — regression: legacy no-auth-tag ciphertext (long, ≥56 B) decrypts
-    // via the Python-compatible salt-derived key fallback (not mk[:16]).
-    //
-    // A pre-migration pause blob may be long enough that the trailing 32 bytes
-    // are ciphertext, not a valid auth tag. Python's `CryptoManager.decrypt`
-    // falls back to old/no-tag format and decrypts with `_derive_sub_key(salt)`.
-    // Flutter must match, or `utf8.decode` of the wrong-key garbage throws and
-    // cross-client on-device `verify()` fails on such entries.
-    test('C9: legacy long no-tag ciphertext decrypts via salt-derived key', () {
+    // C9 (F2) — legacy long no-tag ciphertext (≥56 B) must now FAIL CLOSED.
+    // SR-01 reverses the old C9 assertion: the trailing-32-bytes-as-ciphertext
+    // raw fallback is removed, so a tag-stripped (≥56-byte) ciphertext can no
+    // longer be silently decrypted and must throw CryptoException.
+    test('C9 (F2): legacy long no-tag ciphertext (≥56 B) now throws', () {
       const plaintext = 'long legacy blob that spans multiple 16-byte blocks ' +
           'so the ciphertext without a tag is long enough to trigger the ' +
           'ambiguous length path>56 bytes'; // > 56 bytes plaintext
       final ct = service.encrypt(plaintext, mkHex);
       // Strip the trailing 32-byte auth tag → old/no-tag format. The remaining
       // salt(16)+nonce(8)+ciphertext is >= 56 bytes, so decrypt() sees a
-      // non-verifying "tag" and must use the derived-key raw fallback.
+      // non-verifying "tag" and must now fail closed (no raw fallback).
       final tagless = ct.substring(0, ct.length - 64); // 32 bytes = 64 hex
-      expect(tagless.length, greaterThan(112));
-      expect(service.decrypt(tagless, mkHex), plaintext);
+      expect(tagless.length, greaterThan(112)); // ≥ 56 bytes
+      expect(
+        () => service.decrypt(tagless, mkHex),
+        throwsA(isA<CryptoException>()),
+      );
     });
   });
 

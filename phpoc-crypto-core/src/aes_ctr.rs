@@ -120,10 +120,12 @@ pub fn decrypt(hex_data: &str, master_key: &[u8; 32]) -> Result<String> {
         // ── Path 1: Canonical PHPSPEC (HMAC-derived sub-keys) ──
         let mut auth_data = nonce.to_vec();
         auth_data.extend_from_slice(ciphertext);
-        let signing_key = hmac::Key::new(hmac::HMAC_SHA256, &integrity_key);
-        let expected_tag = hmac::sign(&signing_key, &auth_data);
-
-        if expected_tag.as_ref() == stored_tag {
+        if ring::constant_time::verify_slices_are_equal(
+            &hmac_sha256_tag(&integrity_key, &auth_data),
+            stored_tag,
+        )
+        .is_ok()
+        {
             return decrypt_inner(ciphertext, &enc_key, &nonce);
         }
 
@@ -131,15 +133,20 @@ pub fn decrypt(hex_data: &str, master_key: &[u8; 32]) -> Result<String> {
         let mut flutter_auth_data = salt.to_vec();
         flutter_auth_data.extend_from_slice(&nonce);
         flutter_auth_data.extend_from_slice(ciphertext);
-        let flutter_signing_key = hmac::Key::new(hmac::HMAC_SHA256, &flutter_aes_key);
-        let flutter_expected_tag = hmac::sign(&flutter_signing_key, &flutter_auth_data);
-
-        if flutter_expected_tag.as_ref() == stored_tag {
+        if ring::constant_time::verify_slices_are_equal(
+            &hmac_sha256_tag(&flutter_aes_key, &flutter_auth_data),
+            stored_tag,
+        )
+        .is_ok()
+        {
             return decrypt_inner(ciphertext, &flutter_aes_key, &nonce);
         }
 
-        // ── Path 3: Raw (treat tag as ciphertext) ──
-        return decrypt_inner(&data[24..], &flutter_aes_key, &nonce);
+        // ── Path 3: Fail closed (SR-01) — no raw fallback ──
+        // A tag mismatch on a ≥56-byte framed ciphertext means tampering or a
+        // wrong key. Decrypting data[24..] unauthenticated would return
+        // silently-corrupted plaintext, so we fail closed instead.
+        return Err(CryptoError::AuthTagMismatch);
     } else {
         // ── Path 4: Short format (no auth tag) ──
         let ciphertext = &data[24..];
@@ -155,6 +162,15 @@ pub fn decrypt(hex_data: &str, master_key: &[u8; 32]) -> Result<String> {
         // Fall back to canonical HMAC-derived key
         decrypt_inner(ciphertext, &enc_key, &nonce)
     }
+}
+
+/// Compute an HMAC-SHA256 auth tag (32 bytes) over `data`, keyed by `key`.
+fn hmac_sha256_tag(key: &[u8], data: &[u8]) -> [u8; 32] {
+    let signing_key = hmac::Key::new(hmac::HMAC_SHA256, key);
+    let tag = hmac::sign(&signing_key, data);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(tag.as_ref());
+    out
 }
 
 /// Internal: AES-CTR decrypt raw bytes with given key and nonce.
@@ -227,8 +243,8 @@ mod tests {
         let ciphertext = encrypt(plaintext, &mk1);
         let result = decrypt(&ciphertext, &mk2);
 
-        // Wrong key should fail (auth tag mismatch)
-        assert!(result.is_err());
+        // Wrong key must fail closed with the auth-tag variant (SR-01 C4).
+        assert!(matches!(result, Err(CryptoError::AuthTagMismatch)));
     }
 
     #[test]
@@ -239,14 +255,35 @@ mod tests {
         let ciphertext = encrypt(plaintext, &mk);
         let mut bytes = hex::decode(&ciphertext).unwrap();
 
-        // Flip a bit in the ciphertext (last byte before tag)
+        // Flip a bit in the ciphertext (last byte before tag).
         let last_data_byte = bytes.len() - 33;
         bytes[last_data_byte] ^= 0x01;
 
         let tampered = hex::encode(&bytes);
         let result = decrypt(&tampered, &mk);
 
-        assert!(result.is_err());
+        // Must fail closed with the auth-tag variant (SR-01 C2), not silently
+        // decrypt via the old raw fallback.
+        assert!(matches!(result, Err(CryptoError::AuthTagMismatch)));
+    }
+
+    #[test]
+    fn test_tampered_tag_fails() {
+        let mk = [0xABu8; 32];
+        let plaintext = "Tag tampering test";
+
+        let ciphertext = encrypt(plaintext, &mk);
+        let mut bytes = hex::decode(&ciphertext).unwrap();
+
+        // Flip a bit inside the trailing 32-byte auth tag.
+        let n = bytes.len();
+        bytes[n - 1] ^= 0x01;
+
+        let tampered = hex::encode(&bytes);
+        let result = decrypt(&tampered, &mk);
+
+        // Must fail closed with the auth-tag variant (SR-01 C3).
+        assert!(matches!(result, Err(CryptoError::AuthTagMismatch)));
     }
 
     #[test]
@@ -272,5 +309,35 @@ mod tests {
 
         let result = decrypt(&legacy_hex, &mk).unwrap();
         assert_eq!(result, "legacy data");
+    }
+
+    #[test]
+    fn test_legacy_flutter_scheme_decrypts() {
+        // SR-01 D2: the legacy-Flutter path (Path 2) must survive the fix.
+        // Wire: aesKey = mk[:16]; tag = HMAC-SHA256(mk[:16], salt || nonce || ct).
+        let mk = [0xABu8; 32];
+        let salt: [u8; 16] = random_bytes(16).try_into().unwrap();
+        let nonce: [u8; 8] = random_bytes(8).try_into().unwrap();
+        let plaintext = b"legacy flutter data";
+
+        let flutter_aes_key: [u8; 16] = mk[..16].try_into().unwrap();
+        let mut ct = plaintext.to_vec();
+        let iv = build_ctr_iv(&nonce);
+        let mut cipher = Aes128Ctr::new(&flutter_aes_key.into(), &iv.into());
+        cipher.apply_keystream(&mut ct);
+
+        let mut auth_data = salt.to_vec();
+        auth_data.extend_from_slice(&nonce);
+        auth_data.extend_from_slice(&ct);
+        let signing_key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &flutter_aes_key);
+        let tag = ring::hmac::sign(&signing_key, &auth_data);
+
+        let mut wire = salt.to_vec();
+        wire.extend_from_slice(&nonce);
+        wire.extend_from_slice(&ct);
+        wire.extend_from_slice(tag.as_ref());
+
+        let result = decrypt(&hex::encode(&wire), &mk).unwrap();
+        assert_eq!(result, "legacy flutter data");
     }
 }

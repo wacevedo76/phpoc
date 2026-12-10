@@ -4,7 +4,7 @@
 > design flaws in the PHPOC system. This document guides planning for
 > elimination or mitigation of each issue.
 >
-> **Last updated:** 2026-11-16 (added Security & Compatibility Review findings SR-01…SR-08)
+> **Last updated:** 2026-12-10 (added SR-09, discovered during SR-01 remediation)
 > **Sources:** `docs/spec/PHPSPEC.md` v0.3.0, `docs/design/DESIGN_GOALS.md`,
 > `docs/design/ARCHITECTURAL_DECISIONS.md`,
 > `docs/design/CROSS_PLATFORM_ARCHITECTURAL_DECISIONS.md`,
@@ -26,7 +26,7 @@
 
 ## Security & Compatibility Review Findings (2026-11-16)
 
-Confirmed by source-level review against the codebase (SR-01…SR-08). Each finding
+Confirmed by source-level review against the codebase (SR-01…SR-09). Each finding
 has its own lifecycle document in this directory:
 
 | ID | Severity | Title | Document |
@@ -39,8 +39,11 @@ has its own lifecycle document in this directory:
 | SR-06 | 🟠 High | Flutter genesis seal vs stored `data_enc` mismatch | [`SR-06_GENESIS_SEAL_MISMATCH.md`](SR-06_GENESIS_SEAL_MISMATCH.md) |
 | SR-07 | 🟠 High (deployment-dependent) | Worker fails open when the API key is unset | [`SR-07_WORKER_FAIL_OPEN.md`](SR-07_WORKER_FAIL_OPEN.md) |
 | SR-08 | 🟠 High (latent) | Genesis replacement rewires `prev_hash` without re-sealing | [`SR-08_GENESIS_REPLACEMENT_RESEAL.md`](SR-08_GENESIS_REPLACEMENT_RESEAL.md) |
+| SR-09 | 🟡 Medium | Legacy short-format decrypt key-disambiguation heuristic is non-deterministic (~4% wrong plaintext / flaky F1) | [`SR-09_LEGACY_SHORT_DECRYPT_HEURISTIC.md`](SR-09_LEGACY_SHORT_DECRYPT_HEURISTIC.md) |
 
 **Recommended attack order:** SR-01 → SR-04 → SR-06 → SR-03 → SR-05 → SR-07 → SR-02 → SR-08.
+
+SR-09 (🟡 Medium, discovered 2026-12-10 during SR-01 remediation) is independent of the security-critical attack order above.
 
 ---
 

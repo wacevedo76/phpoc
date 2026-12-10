@@ -21,11 +21,13 @@ User requested an architectural/functional change **before** the SESSION_HANDOFF
 - **Next step:** get answers to the 5 questions (or proceed with the recommended direction), then read `docs/design/TOP_LEVEL_DIRECTIVES.md` (D1–D11) before any code change.
 
 ## Current State
-- **Branch:** `Flutter-features_and_ux` · last commit `537c5c6` (refactor(staging): ADR-034 P2 mutation-flow wiring — Phase 4)
+- **Branch:** `security_fixes` (== `main` @ `0d15223`; `Flutter-features_and_ux` fast-forward-merged into `main`, both pushed to origin)
+- **✅ SR-01 auth-tag fail-closed — COMPLETE (4-phase TDD):** Phases 1–4 done. Fail-closed implemented + refactored in `security/crypto.py` (raise `ValueError`), `phpoc-crypto-core/src/aes_ctr.rs` (`Err(CryptoError::AuthTagMismatch)` + constant-time `ring::constant_time` tag compare), `phpoc-flutter/lib/core/crypto/crypto_service.dart` (throw `CryptoException` + `_concat` helper). Full suites green (Python 2766/2sk, Rust 82, Flutter 2210/4sk). Flaw doc marked FIXED; BACKLOG next → SR-04.
 - **ADR-034 P2 mutation-flow wiring — COMPLETE (4-phase TDD, committed):** Phase 3 (GREEN) `fb48737` + Phase 4 (REFACTOR) `537c5c6`. All 28 assertions (F1–F24 + H1–H4) GREEN. Next ADR-034 phases deferred: P3 read-flow hash gate, P4 polling removal + hash unification, P5 live Worker CAS E2E (⚠️ overlaps SR-05). Blueprint `docs/planning/STAGING_MUTATION_WIRING_PHASE1.md`.
 - **Test creds:** `TEST_CREDENTIALS.md` (gitignored) — canonical source for Worker URL / API key / test ledger.
 
 ## Immediate Next Steps 🎯
+- **🔜 SR-04 PDK salt divergence** (Python per-user `SHA-256(identity_pub_key)[:16]` vs Web/Flutter fixed `"session-salt"`) — breaks cross-client restore and blocks SR-03. Next security finding per BACKLOG attack order.
 - **🔜 ADR-034 P3 read-flow hash gate** (group G: `check_and_sync`/`_fastPath*` — equal → skip blob; different → pull+merge; missing → full pull+merge) — next ADR-034 phase after P2 mutation-flow wiring (COMPLETE, committed `537c5c6`). Then P4 polling removal + hash unification, P5 live Worker CAS E2E (⚠️ overlaps SR-05).
 - **🔜 CLI restore-from-cloud ↔ Flutter parity — Phase 1 DONE (blueprint):** `docs/planning/CLI_RESTORE_CLOUD_FLUTTER_PARITY_PHASE1.md` (29 assertions, groups A/C/D/E; WI-1 validation, WI-2 fail-open+`RestoreResult`, WI-3 genesis-preservation **decision-gated**, WI-4 device identity). Next: resolve WI-3 (option (a) Flutter-style vault-seed — needs ADR vs (b) keep re-seal), then Phase 2 (RED) for WI-1 → WI-2 → WI-4. ⚠️ WI-3 relates to SR-06/SR-08 (genesis) + SR-04 (PDK salt on restore).
 - **🔜 Commonplace web port — Slice 6 (shared key-rotation, hard-only) — Flutter Phase 2 (RED):** define the 48 hard-only assertions as tests. Blueprint `docs/planning/flutter/COMMONPLACE_BOOK_KEY_ROTATION_PHASE1.md`.
@@ -33,7 +35,7 @@ User requested an architectural/functional change **before** the SESSION_HANDOFF
 ## Known Issues (merged with SR-01…SR-08 security/compat findings)
 Security findings confirmed 2026-11-16 (external LLM review, source-level). Details in `docs/design/flaws/SR-*.md`.
 
-- **🔴 SR-01 — auth-tag fallthrough:** all three `decrypt()` impls (Python/Rust/Flutter) treat a tag mismatch as "legacy untagged" and decrypt unauthenticated — tampered ciphertext returns silently. Breaks authenticated encryption on every client. **Top priority.**
+- **🟢 SR-01 — auth-tag fallthrough (FIXED, 4-phase TDD complete):** all three `decrypt()` impls fail closed on tag mismatch. Was: tampered ciphertext returned silently. `docs/design/flaws/SR-01_AUTH_TAG_FALLTHROUGH.md`.
 - **🟠 SR-02 — per-field encryption collapses to one boolean:** Flutter encrypts all of title/tags/comment when any one is selected; selected fields stay plaintext in local staging until commit.
 - **🟠 Seed & key-derivation hygiene (SR-03 + SR-04 + pre-existing leak):**
   - SR-03 — Web persists raw recovery seed in IndexedDB (`phpoc_seed`) + debug `console.log`; WASM `authenticate()` ignores passphrase so the stored seed *is* the MK.
@@ -46,6 +48,7 @@ Security findings confirmed 2026-11-16 (external LLM review, source-level). Deta
 - **🟠 Flutter genesis correctness (SR-06 + SR-08):**
   - SR-06 — genesis seal computed over a map incl. `date`, but `data_enc` stores only `{"seed":…}` → export→verify fails and `identity` is unrecoverable; two divergent genesis constructors.
   - SR-08 — genesis replacement rewires day-block-1 `prev_hash` without re-sealing (latent: all callers pass `keepExistingGenesis: true`).
+- **🟡 SR-09 (filed 2026-12-10) — legacy short-format decrypt heuristic is non-deterministic (~4%):** Rust/Flutter short path disambiguates keys via `int.parse`/`parse::<i64>()`, which returns mk[:16] garbage when a 1-byte plaintext happens to decode to a digit (flaky F1). Python short path uses canonical key only (divergence). Tracked in `docs/design/flaws/SR-09_LEGACY_SHORT_DECRYPT_HEURISTIC.md`.
 - **OPEN (data recovery):** Aug 13–14 2026 activities missing from remote ledger + web History (9 committed activities in phone blocks 132–135, dropped in earlier phone repair; survive only in `/tmp/phpoc_phone_backup/pre_repair_20260814_124924/phpoc.db` staging `committed=1`). Needs re-commit from that backup.
 - **Web `History.jsx` defaults `filterDate` to today** (Flutter fixed its equivalent — see archive 2026-10-08). Divergence flagged for user decision.
 

@@ -252,9 +252,10 @@ or **[COLD]** (stable — skip unless handoff says otherwise).
 
 **Test files:** phpoc-web has 42 test files (~2,400+ total tests). Most GREEN; ~116 new RED tests for staging hash index (Phase 2 complete — implementation in Phase 3).
 
-### Tests (40 files, ~22,000 lines, ~1929 tests)
+### Tests (41 files, ~22,000 lines, ~1929 tests)
 
 Key test files:
+- `tests/test_sr01_auth_tag_fail_closed.py` — 🟢 GREEN **NEW (SR-01, complete Phases 1–4)** — 7 tests (Groups A + B): `CryptoManager.decrypt()` fail-closed contract (A2–A5: tampered ct/tag/wrong-key → `ValueError("Auth tag mismatch…")`); B1/B2 legacy `<56`-byte no-tag + empty-string roundtrip preserved. 7/7 GREEN. Blueprint: `docs/planning/SR01_AUTH_TAG_FAIL_CLOSED_PHASE1.md`.
 - `tests/test_ledger_merge.py` — 47 tests for `LedgerMerge.merge()` — TDD GREEN phase (47 PASS, 0 FAIL)
 - `tests/test_staging_sync_optimization.py` — 85 tests, auth gate, cross-device, merge
 - `tests/test_http_transport.py` — 68 tests, HTTP + ETag
@@ -364,9 +365,9 @@ Key test files:
 | `../design/workflows/Cross_Device_Staging-Workflow.md` | Cross-device staging sharing: CLI ↔ Web via Worker/R2 — sync gate, merge engine, device cookie, genesis gate |
 | `../design/TRANSPORT_RECONFIGURATION_ANALYSIS.md` | SyncService transport reconfiguration tradeoff analysis (Solutions A/B/C). 🔴 Decision pending. |
 | `../design/STAGING_CHANGE_DETECTION_DESIGN.md` | ✅ **ADR-034 adopted** — `staging_hash` + `seq` in the device cookie (merged with convergence-plan C4) + `last_seen_hash`/`last_seen_seq` local mirror; event-driven reconciliation (login/reauth/reads/mutations) replacing polling; canonical-plaintext SHA-256 spec (§4) + `seq`/CAS (§3a) + parity vectors V1–V4. **P0 parity gate + P1 cookie schema/CAS implemented (2026-09); P2 mutation flow Phases 1–4 COMPLETE (2026-11-15)**; read-flow (P3) + polling removal (P4) + live Worker CAS E2E (P5) pending. |
-| `design/flaws/ISSUES_TO_ADDRESS.md` | 🔴 **ACTIVE** — 17 design flaws (3 Critical, 5 High, 6 Medium, 3 Low) + index of 8 Security & Compatibility Review findings (SR-01…SR-08); dependency graph, recommended attack order |
+| `design/flaws/ISSUES_TO_ADDRESS.md` | 🔴 **ACTIVE** — 17 design flaws (3 Critical, 5 High, 6 Medium, 3 Low) + index of 9 Security & Compatibility Review findings (SR-01…SR-09); dependency graph, recommended attack order |
 | `design/flaws/PHPSPEC-Design_Flaws.md` | Brutally honest assessment of 13 PHPSPEC design flaws — conflicts, weaknesses, negative aspects |
-| `design/flaws/SR-01_AUTH_TAG_FALLTHROUGH.md` … `design/flaws/SR-08_GENESIS_REPLACEMENT_RESEAL.md` | 🔴 **ACTIVE** — 8 Security & Compatibility Review findings (1 Critical, 7 High), confirmed 2026-11-16; one lifecycle doc per finding |
+| `design/flaws/SR-01_AUTH_TAG_FALLTHROUGH.md` … `design/flaws/SR-09_LEGACY_SHORT_DECRYPT_HEURISTIC.md` | 🔴 **ACTIVE** — 9 Security & Compatibility Review findings (1 Critical, 7 High, 1 Medium), confirmed 2026-11-16 (SR-09 added 2026-12-10); one lifecycle doc per finding |
 | `MAP.md` | This file — project map |
 
 ### Archive (`archive/` — retired docs kept for reference)

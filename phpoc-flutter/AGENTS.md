@@ -57,7 +57,7 @@ maintain **behavioral parity** with the Python reference (`domain/ledger/chain.p
   `/tmp/`, `testdata/`, or a user-provided path.
 
 ## Verification
-- `flutter test` — full suite **~2115 tests / 0 failures / 2 skip** (118 files).
+- `flutter test` — full suite **2210 tests / 0 failures / 4 skip** (118 files).
 - `flutter analyze` — **0 errors** on changed files (pre-existing lints tolerated).
 - Cross-client hermetic harness: `test/services/c2_cross_client_verify_test.dart` (18/18, 2 live-only
   skip) — paired with `phpoc-web/test/c2_cross_client_verify.mjs`.

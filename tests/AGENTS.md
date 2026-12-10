@@ -37,9 +37,10 @@ Comprehensive test suite for the Python reference implementation of PH Ledger. C
 - `test_pbkdf2_per_user_salt.py` — Per-user PBKDF2 salt: derivation, auth upgrade, init flow, passphrase change, integration (29 tests, I-05)
 - `test_canonical_seal_vectors.py` — Cross-client canonical seal-vector fixture (Groups A, B5/B7/B8, D, E1; Ph-6 ADR-029/029a).
 - `test_staging_hash_parity.py` — ADR-034 staging-hash parity vectors V1/V2 (P0 gate, RED blueprint) against `testdata/staging_hash_seed.json`.
+- `test_sr01_auth_tag_fail_closed.py` — SR-01 auth-tag fail-closed (Groups A/B, complete Phases 1–4; GREEN 7/7) — `CryptoManager.decrypt()` must raise `ValueError("Auth tag mismatch…")` on tampered ct/tag/wrong-key, preserve `<56`-byte legacy no-tag + empty-string roundtrip.
 
 ## Local Contracts
-- **34 test files, ~14,800 lines, 1583 tests passing (`test_staging_observe.py` 32/32 GREEN, C3 complete, 2026-09)**
+- **35 test files, ~14,800 lines, 1583 tests passing (`test_staging_observe.py` 32/32 GREEN, C3 complete, 2026-09)**
 - Run all: `python3 -m pytest`
 - Run single file: `python3 -m pytest tests/test_<name>.py -v`
 - Run with warnings: `python3 -m pytest -W ignore::DeprecationWarning`

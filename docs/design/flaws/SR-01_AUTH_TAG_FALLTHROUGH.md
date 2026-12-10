@@ -1,6 +1,6 @@
 # SR-01 — Auth-Tag Failure Falls Through to Unauthenticated Decryption
 
-> **Status:** 🔴 OPEN (unresolved)
+> **Status:** 🟢 FIXED (resolved 2026-12-10, 4-phase TDD: `docs/planning/SR01_AUTH_TAG_FAIL_CLOSED_PHASE1.md`)
 > **Severity:** 🔴 Critical
 > **Category:** `crypto` · `auth-bypass`
 > **Confirmed:** 2026-11-16 (source-level review against codebase)
@@ -63,8 +63,19 @@ their tamper tests. Must be synchronized across all three to preserve parity.
 
 ## Exploration log
 
-_(to be filled during remediation)_
+Remediated via 4-phase TDD (2026-12-10):
+
+- **Phase 1** — blueprint of 19 assertions (11 fail-closed + 8 legacy/roundtrip guards) across Python/Rust/Flutter.
+- **Phase 2 (RED)** — 11 fail-closed tests confirmed failing; 8 guard tests stayed green.
+- **Phase 3 (GREEN)** — minimal fix: the `has_tag` / ≥56-byte branch now fails closed (raise/`Err`/throw) instead of reinterpreting the tag bytes as ciphertext. Legacy `<56`-byte no-tag path (Path 4) and legacy-Flutter scheme (Path 2) untouched.
+- **Phase 4 (REFACTOR)** — Python derives `integrity_key` only in the tagged branch; Rust extracted `hmac_sha256_tag` + constant-time compare via `ring::constant_time`; Flutter extracted a `_concat` byte-join helper.
 
 ## Resolution
 
-_(to be filled when resolved)_
+Fixed. All three `decrypt()` implementations now fail closed on auth-tag mismatch:
+
+- `security/crypto.py` — raises `ValueError("Auth tag mismatch: ciphertext has been tampered with")`.
+- `phpoc-crypto-core/src/aes_ctr.rs` — returns `Err(CryptoError::AuthTagMismatch)`.
+- `phpoc-flutter/lib/core/crypto/crypto_service.dart` — throws `CryptoException('Auth tag mismatch: …')`.
+
+The legacy no-tag path is now length-gated (`< 56` bytes) only, per PHPSPEC §9.2. Tamper tests assert the auth failure directly (not incidental UTF-8 decode). Full suites green: Python 2766/2 skip, Rust 82, Flutter 2210/4 skip.

@@ -194,10 +194,11 @@ class CryptoService {
 
     // Canonical: derive sub-keys from MK + salt (PHPSPEC §3.3)
     final aesKey = _hmacSha256Truncate(mk, salt, 16);
-    final intSalt = Uint8List(salt.length + 10)
-      ..setAll(0, salt)
-      ..setAll(salt.length, utf8.encode('-integrity'));
-    final integrityKey = _hmacSha256Truncate(mk, intSalt, 32);
+    final integrityKey = _hmacSha256Truncate(
+      mk,
+      _concat([salt, utf8.encode('-integrity')]),
+      32,
+    );
 
     final ciphertext = _aesCtrProcess(
       utf8.encode(plaintext),
@@ -207,19 +208,9 @@ class CryptoService {
     );
 
     // Auth tag: HMAC-SHA256(integrity_key, nonce ‖ ciphertext)
-    final authInput = Uint8List(nonce.length + ciphertext.length)
-      ..setAll(0, nonce)
-      ..setAll(nonce.length, ciphertext);
-    final tag = _hmacSha256Full(integrityKey, authInput);
+    final tag = _hmacSha256Full(integrityKey, _concat([nonce, ciphertext]));
 
-    final result =
-        Uint8List(salt.length + nonce.length + ciphertext.length + tag.length)
-          ..setAll(0, salt)
-          ..setAll(salt.length, nonce)
-          ..setAll(salt.length + nonce.length, ciphertext)
-          ..setAll(salt.length + nonce.length + ciphertext.length, tag);
-
-    return _bytesToHex(result);
+    return _bytesToHex(_concat([salt, nonce, ciphertext, tag]));
   }
 
   /// AES-128-CTR decrypt with HMAC-SHA256 authentication (canonical PHPSPEC §3).
@@ -258,15 +249,16 @@ class CryptoService {
 
       // ── Path 1: Canonical HMAC-derived sub-keys (Python/WASM) ──
       final aesKey1 = _hmacSha256Truncate(mk, salt, 16);
-      final intSalt = Uint8List(salt.length + 10)
-        ..setAll(0, salt)
-        ..setAll(salt.length, utf8.encode('-integrity'));
-      final integrityKey = _hmacSha256Truncate(mk, intSalt, 32);
+      final integrityKey = _hmacSha256Truncate(
+        mk,
+        _concat([salt, utf8.encode('-integrity')]),
+        32,
+      );
 
-      final authInput1 = Uint8List(nonce.length + ciphertext.length)
-        ..setAll(0, nonce)
-        ..setAll(nonce.length, ciphertext);
-      final expectedTag1 = _hmacSha256Full(integrityKey, authInput1);
+      final expectedTag1 = _hmacSha256Full(
+        integrityKey,
+        _concat([nonce, ciphertext]),
+      );
 
       if (_constantTimeEquals(tag, expectedTag1)) {
         return utf8.decode(_aesCtrProcess(ciphertext, aesKey1, nonce, encrypt: false));
@@ -274,31 +266,20 @@ class CryptoService {
 
       // ── Path 2: Legacy Flutter scheme (raw mk[:16], salt‖nonce‖ct auth) ──
       final flutterAesKey = Uint8List.sublistView(mk, 0, 16);
-      final authInput2 = Uint8List(salt.length + nonce.length + ciphertext.length)
-        ..setAll(0, salt)
-        ..setAll(salt.length, nonce)
-        ..setAll(salt.length + nonce.length, ciphertext);
-      final expectedTag2 = _hmacSha256Full(flutterAesKey, authInput2);
+      final expectedTag2 = _hmacSha256Full(
+        flutterAesKey,
+        _concat([salt, nonce, ciphertext]),
+      );
 
       if (_constantTimeEquals(tag, expectedTag2)) {
         return utf8.decode(_aesCtrProcess(ciphertext, flutterAesKey, nonce, encrypt: false));
       }
 
-      // Both auth paths failed — Python-compatible old/no-tag fallback
-      // (treat the trailing 32 bytes as ciphertext, exactly as Python
-      // `CryptoManager.decrypt` does when the canonical tag does not verify).
-      // Python uses the canonical salt-derived AES key, NOT mk[:16]; using
-      // mk[:16] here produced garbage for legacy no-tag ciphertexts (e.g.
-      // pause blobs) and broke cross-client verify. Mirror Python so the
-      // fallback round-trips identically.
-      final derKey = _hmacSha256Truncate(mk, salt, 16);
-      final plaintextBytes = _aesCtrProcess(
-        Uint8List.sublistView(data, 24),
-        derKey,
-        nonce,
-        encrypt: false,
+      // Both auth paths failed — fail closed (SR-01). Do NOT fall back to
+      // raw/unauthenticated decryption of data[24:].
+      throw CryptoException(
+        'Auth tag mismatch: ciphertext has been tampered with',
       );
-      return utf8.decode(plaintextBytes);
     } else {
       // ── Path 3: Legacy short format (no auth tag) ────────
       // Try mk[:16] as AES key (Flutter legacy)
@@ -1005,6 +986,18 @@ class CryptoService {
   /// Convert byte list to lowercase hex string.
   static String _bytesToHex(Uint8List bytes) {
     return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  }
+
+  /// Concatenate byte lists into a single [Uint8List].
+  static Uint8List _concat(List<Uint8List> parts) {
+    final total = parts.fold<int>(0, (sum, part) => sum + part.length);
+    final out = Uint8List(total);
+    var offset = 0;
+    for (final part in parts) {
+      out.setAll(offset, part);
+      offset += part.length;
+    }
+    return out;
   }
 
   /// Produce a canonical JSON string with sorted keys.
