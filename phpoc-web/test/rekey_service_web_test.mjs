@@ -76,8 +76,12 @@ async function loadCrypto() {
 before(async () => {
   crypto = await loadCrypto();
   // Precompute PDKs once (each derivation is ~672ms at 600K iterations).
-  oldPdk = crypto.derivePdk(OLD_PASSPHRASE, PBKDF2_ITERATIONS);
-  newPdk = crypto.derivePdk(NEW_PASSPHRASE, PBKDF2_ITERATIONS);
+  // SR-04: the fixture genesis carries an identity_pub_key, so re-key uses the
+  // per-user salt (salt = SHA-256(identity_pub_key)[:16]), not "session-salt".
+  const identityPubKey = crypto.identityPubKey(IDENTITY_SECRET);
+  const pdkSalt = crypto.derivePdkSalt(identityPubKey);
+  oldPdk = crypto.derivePdkWithSalt(OLD_PASSPHRASE, pdkSalt, PBKDF2_ITERATIONS);
+  newPdk = crypto.derivePdkWithSalt(NEW_PASSPHRASE, pdkSalt, PBKDF2_ITERATIONS);
 });
 
 // ── Defensive import of the future RekeyService ────────────────────────────

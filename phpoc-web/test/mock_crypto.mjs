@@ -158,6 +158,25 @@ export class MockCrypto {
   }
 
   /**
+   * Per-user salt (SR-04): SHA-256(identity_pub_key hex STRING)[:16].
+   * Mirrors the real CryptoService.derivePdkSalt.
+   */
+  derivePdkSalt(identityPubKeyHex) {
+    if (typeof identityPubKeyHex !== 'string' || !identityPubKeyHex.trim()) {
+      throw new Error('identity pub key is required.');
+    }
+    return this.sha256(identityPubKeyHex.trim()).substring(0, 32);
+  }
+
+  /**
+   * PDK with a per-user salt (SR-04). Deterministic stand-in for the WASM
+   * derive_pdk_with_salt binding.
+   */
+  derivePdkWithSalt(passphrase, saltHex, iterations) {
+    return this.sha256(passphrase + saltHex + String(iterations));
+  }
+
+  /**
    * Derive an identity public key from an identity secret (hex).
    * Deterministic stand-in for the WASM digest::identity_pub_key_hex binding
    * (sha256 over the raw identity-secret bytes). The test only needs a

@@ -33,10 +33,13 @@ def derive_pdk_salt(identity_pub_key: Optional[str]) -> bytes:
         16-byte per-user salt.
 
     Raises:
-        ValueError: if identity_pub_key is empty or None.
+        ValueError: if identity_pub_key is empty, None, or not a 64-char hex
+            string (SR-04 A6: fail fast on malformed identity).
     """
     if not identity_pub_key:
         raise ValueError("identity_pub_key is required for per-user salt derivation")
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", identity_pub_key):
+        raise ValueError("identity_pub_key must be a 64-char hex string")
     return hashlib.sha256(identity_pub_key.encode()).digest()[:16]
 
 

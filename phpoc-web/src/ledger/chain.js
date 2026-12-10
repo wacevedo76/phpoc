@@ -261,8 +261,11 @@ export class LedgerChain {
     // 2. Compute identity public key: SHA-256(raw 32-byte identity_secret)
     const identityPubKey = this.crypto.identityPubKey(identitySecret);
 
-    // 3. Derive PDK from passphrase (PBKDF2, 600K iterations)
-    const pdk = this.crypto.derivePdk(passphrase, 600000);
+    // 3. Derive PDK from passphrase with the per-user salt (SR-04).
+    //    salt = SHA-256(identity_pub_key hex)[:16]; fixed "session-salt" is
+    //    only a legacy fallback, never used for newly-built genesis blocks.
+    const pdkSalt = this.crypto.derivePdkSalt(identityPubKey);
+    const pdk = this.crypto.derivePdkWithSalt(passphrase, pdkSalt, 600000);
 
     // 4. Encrypt recovery seed with PDK
     const recoverySeedEnc = this.crypto.encrypt(seed, pdk);

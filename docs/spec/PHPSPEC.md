@@ -147,7 +147,8 @@ PHPOC uses a **rooted key hierarchy**:
 ```
 User Passphrase
       │
-      ▼  PBKDF2-HMAC-SHA256(passphrase, "session-salt", 600000, 32)
+      ▼  PBKDF2-HMAC-SHA256(passphrase, salt, 600000, 32)
+           salt = SHA-256(identity_pub_key_hex.encode())[:16]   (§2.4)
 Passphrase-Derived Key (PDK) ───── encrypts/decrypts ───▶ Recovery Seed (base64)
                                                                  │
                                                                  ▼  base64 decode

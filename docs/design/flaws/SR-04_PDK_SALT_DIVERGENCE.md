@@ -1,6 +1,6 @@
 # SR-04 — PDK Salt Derivation Diverges Across Clients
 
-> **Status:** 🟠 OPEN (unresolved)
+> **Status:** 🟡 PARTIALLY RESOLVED (2026-12-10, 4-phase TDD: `docs/planning/SR04_PDK_SALT_DIVERGENCE_PHASE1.md`) — Web/Python/docs + Flutter crypto primitive fixed; Flutter auth/rekey wiring deferred (see Resolution)
 > **Severity:** 🟠 High
 > **Category:** `cross-client` · `key-derivation`
 > **Confirmed:** 2026-11-16 (source-level review against codebase)
@@ -42,11 +42,14 @@ itself on this point.
 
 ## Required to fix
 
-- Converge all three clients on the per-user salt (`SHA-256(identity_pub_key)[:16]`).
-- Expose and wire `derive_pdk_with_salt` (Rust/WASM) and add a per-user-salt path
-  in Flutter.
-- Fix the PHPSPEC §2.1 diagram and remove the contradictory "do not break"
+- ✅ Converge all three clients on the per-user salt (`SHA-256(identity_pub_key)[:16]`).
+- ✅ Expose and wire `derive_pdk_with_salt` (Rust/WASM → Web `CryptoService`) and add
+  a per-user-salt path in Flutter (`derivePdkSalt`/`derivePdkWithSalt` crypto primitive).
+- ✅ Fix the PHPSPEC §2.1 diagram and remove the contradictory "do not break"
   invariant from `phpoc-flutter/AGENTS.md`.
+- 🟡 Flutter auth/rekey wiring (Group D): `auth_service`/`onboarding_service`/
+  `rekey_service` still derive the PDK with the fixed `"session-salt"` at runtime —
+  deferred pending the genesis `identity_pub_key` persistence seam (overlaps SR-06).
 
 ## Estimated effort
 
@@ -60,8 +63,23 @@ test to prove parity.
 
 ## Exploration log
 
-_(to be filled during remediation)_
+Remediated via 4-phase TDD (2026-12-10):
+
+- **Phase 1** — blueprint of 40 assertions (Group A 6 · B 7 · C 8 · D 8 · E 6 · F 5) across Python/Web/Flutter/docs.
+- **Phase 2 (RED)** — Python 14 pass / 1 fail; Web 3 pass / 14 fail; Flutter 2 pass / 12 fail; docs 1 pass / 2 fail.
+- **Phase 3 (GREEN)** —
+  - Web: `CryptoService.derivePdkSalt`/`derivePdkWithSalt` (WASM `derive_pdk_with_salt`), wired into `chain.js`, `reauth.js`, `export_auth.js`, `rekey_service.js` (per-user salt first, fixed-salt legacy fallback).
+  - Flutter: `CryptoService.derivePdkSalt`/`derivePdkWithSalt` (pointycastle PBKDF2) — golden vectors byte-identical.
+  - Python: added 64-char-hex validation to `security/auth.py::derive_pdk_salt` (A6).
+  - Docs: PHPSPEC §2.1 diagram + `phpoc-flutter/AGENTS.md` invariant corrected.
+- **Phase 4 (REFACTOR)** — extracted shared `phpoc-web/src/crypto/pdk.js` (`identityPubKeyFromGenesis`/`candidatePdks`/`preferredPdk`), deduping the 3× inlined per-user-salt PDK + genesis pub-key extraction across `reauth.js`/`export_auth.js`/`rekey_service.js`; no behavior change (per-user salt first, legacy fixed-salt fallback). Web suites re-verified GREEN.
 
 ## Resolution
 
-_(to be filled when resolved)_
+Partially resolved. The PDK salt contract now converges on the per-user salt:
+
+- **Web** — full runtime wiring (genesis build, re-auth, export, re-key) derives the per-user salt from `identity_pub_key`, with legacy fixed-salt fallback for pre-migration ledgers.
+- **Python** — already correct (per-user salt + fixed-salt fallback); added fail-fast 64-char-hex validation.
+- **Flutter** — `CryptoService.derivePdkSalt`/`derivePdkWithSalt` primitives added and golden-verified, but `auth_service`/`onboarding_service`/`rekey_service` still call `derivePdk` (fixed salt) at runtime. Group D wiring is deferred until the genesis `identity_pub_key` persistence seam is resolved (overlaps SR-06).
+
+Remaining: Flutter Group D wiring (see `docs/planning/SR04_PDK_SALT_DIVERGENCE_PHASE1.md` Group D).

@@ -17,6 +17,7 @@
 
 import { exportLedgerFull } from './ledger_export.js';
 import { jsonSort } from '../ledger/utils.js';
+import { candidatePdks, identityPubKeyFromGenesis } from '../crypto/pdk.js';
 
 // ── Protocol constants ──────────────────────────────────────────────
 
@@ -83,22 +84,22 @@ export async function exportWithAuth({
   // ── 3. Verify passphrase via stored PBKDF2 hash ──────────
   // Phase 6 P1 Step 1: JS-layer passphrase validation that
   // works regardless of WASM authenticate() architecture.
+  // SR-04: derive the PDK with the per-user salt first, then fall back to
+  // the legacy fixed "session-salt" PDK for pre-migration ledgers.
   const storedHash = await storage.get(PASSPHRASE_HASH_KEY);
   if (storedHash) {
     const trimmedPass = String(passphrase).trim();
     const normalized = trimmedPass.normalize('NFC');
-    let pdk;
-    try {
-      pdk = crypto.derivePdk(normalized, PBKDF2_ITERATIONS);
-    } catch (err) {
-      // derivePdk throws if MK not set (shouldn't happen — it doesn't need MK).
-      // Fall through to genesis seal verification below.
-    }
-    if (pdk) {
-      const actualHash = crypto.sha256(pdk + ':' + seed);
-      if (actualHash !== storedHash) {
-        throw new Error('Incorrect passphrase.');
+    const identityPubKey = identityPubKeyFromGenesis(_findGenesisBlock(blocks));
+    let matched = false;
+    for (const pdk of candidatePdks(crypto, normalized, PBKDF2_ITERATIONS, identityPubKey)) {
+      if (crypto.sha256(pdk + ':' + seed) === storedHash) {
+        matched = true;
+        break;
       }
+    }
+    if (!matched) {
+      throw new Error('Incorrect passphrase.');
     }
   } else {
     // Fallback: no stored hash (pre-Phase-6-P1 ledger). Try genesis

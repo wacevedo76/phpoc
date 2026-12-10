@@ -71,8 +71,13 @@ async function loadCrypto() {
 
 before(async () => {
   crypto = await loadCrypto();
+  // SR-04: the fixture is a LEGACY (fixed-salt) ledger (genesis seed envelope +
+  // PDK token use derivePdk("session-salt")). Re-key re-encrypts the NEW seed
+  // envelope under the per-user salt, so oldPdk stays fixed and newPdk is per-user.
   oldPdk = crypto.derivePdk(OLD_PASSPHRASE, PBKDF2_ITERATIONS);
-  newPdk = crypto.derivePdk(NEW_PASSPHRASE, PBKDF2_ITERATIONS);
+  const identityPubKey = crypto.identityPubKey(IDENTITY_SECRET);
+  const pdkSalt = crypto.derivePdkSalt(identityPubKey);
+  newPdk = crypto.derivePdkWithSalt(NEW_PASSPHRASE, pdkSalt, PBKDF2_ITERATIONS);
 });
 
 // ── Defensive import of RekeyService ───────────────────────────────────────

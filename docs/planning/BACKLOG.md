@@ -22,7 +22,7 @@ Confirmed by source-level review against the codebase (external LLM review, inde
 | SR-01 | ✅ Fixed | Auth-tag failure falls through to unauthenticated decryption (all three `decrypt()` impls) | Low–Med | — |
 | SR-02 | 🟠 High | Per-field encryption collapses to a single boolean (Flutter); selected fields stay plaintext in staging until commit | Med | — |
 | SR-03 | 🟠 High | Web persists raw recovery seed in IndexedDB (`phpoc_seed`) + debug `console.log` | Med | SR-04 |
-| SR-04 | 🟠 High | PDK salt diverges (Python per-user vs Web/Flutter fixed `"session-salt"`) | Med | — |
+| SR-04 | 🟡 Partially fixed | PDK salt diverges (Python per-user vs Web/Flutter fixed `"session-salt"`); Web/Python/docs + Flutter crypto primitive fixed, Flutter auth/rekey wiring pending | Med | — |
 | SR-05 | 🟠 High | Remote staging writes lack atomic CAS (`If-Match` not honored/absent from CORS) | Med | — |
 | SR-06 | 🟠 High | Flutter genesis seal vs stored `data_enc` mismatch (seals `date`, stores `{seed}`) | Med | — |
 | SR-07 | 🟠 High (deploy) | Worker fails open when `PHPOC_API_KEY` unset | Low | — |
@@ -31,7 +31,7 @@ Confirmed by source-level review against the codebase (external LLM review, inde
 
 **Recommended attack order:** SR-01 → SR-04 → SR-06 → SR-03 → SR-05 → SR-07 → SR-02 → SR-08.
 
-**Next action:** SR-01 ✅ fixed (2026-12-10, 4-phase TDD complete). Proceed to SR-04 (PDK salt divergence — blocks SR-03). SR-09 (🟡, filed 2026-12-10) is queued independently — low priority.
+**Next action:** SR-01 ✅ fixed (2026-12-10). SR-04 🟡 core fixed (2026-12-10: Web/Python/docs + Flutter crypto primitive; remaining Flutter auth/rekey Group D wiring is deferred on the genesis `identity_pub_key` seam — overlaps SR-06). Proceed to SR-03 (unblocked now that Web derives the per-user salt consistently). SR-09 (🟡, filed 2026-12-10) is queued independently — low priority.
 
 ---
 

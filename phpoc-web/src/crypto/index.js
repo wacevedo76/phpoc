@@ -265,6 +265,43 @@ export class CryptoService {
   }
 
   /**
+   * Derive the per-user PBKDF2 salt from the identity public key.
+   *
+   * Per PHPSPEC §2.4 (SR-04):
+   *   salt = SHA-256(identity_pub_key hex STRING, UTF-8)[:16]
+   *
+   * The identity public key is already a 64-char hex string, so the salt is
+   * the first 16 bytes of SHA-256 over that hex STRING (NOT the decoded bytes),
+   * matching Python `security/auth.py::derive_pdk_salt`.
+   *
+   * @param {string} identityPubKeyHex - 64-char hex identity public key.
+   * @returns {string} 32-char hex (16-byte) salt.
+   * @throws {Error} On empty or non-hex input.
+   */
+  derivePdkSalt(identityPubKeyHex) {
+    if (typeof identityPubKeyHex !== 'string' || !identityPubKeyHex.trim()) {
+      throw new Error('identity pub key is required.');
+    }
+    const trimmed = identityPubKeyHex.trim();
+    if (!/^[0-9a-fA-F]{64}$/.test(trimmed)) {
+      throw new Error('identity pub key must be 64-char hex.');
+    }
+    return this.sha256(trimmed).substring(0, 32);
+  }
+
+  /**
+   * PBKDF2-HMAC-SHA256 passphrase → PDK with a per-user salt.
+   * @param {string} passphrase
+   * @param {string} saltHex - 32-char hex (16-byte) per-user salt.
+   * @param {number} iterations - 600000 (standard) or 100000 (legacy).
+   * @returns {string} Hex-encoded 32-byte PDK.
+   * @throws {Error} On invalid salt hex / wrong length.
+   */
+  derivePdkWithSalt(passphrase, saltHex, iterations) {
+    return this.#call3('derive_pdk_with_salt', passphrase, saltHex, iterations);
+  }
+
+  /**
    * Base64 recovery seed → 32-byte master key.
    * @param {string} seed - Base64-encoded 32-byte seed.
    * @returns {string} Hex-encoded 64-char master key.

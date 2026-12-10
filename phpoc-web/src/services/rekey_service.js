@@ -32,6 +32,7 @@
 
 import { computeSeal } from '../ledger/seal_fields.js';
 import { computeEntryHash, getBlockHash } from '../ledger/utils.js';
+import { candidatePdks, preferredPdk, identityPubKeyFromGenesis } from '../crypto/pdk.js';
 
 // ── Storage keys (web contract) ────────────────────────────────────────────
 const STORED_SEED_KEY = 'phpoc_seed';
@@ -156,28 +157,34 @@ export class RekeyService {
   /**
    * Verify the current passphrase against the stored verification tokens
    * (fast sha256(PDK:seed) hash, then the PDK-encrypted token fallback).
+   * Tries the per-user-salt PDK first, then the legacy fixed salt.
    * @private
    */
-  async _verifyPassphrase(passphrase, seed) {
+  async _verifyPassphrase(passphrase, seed, identityPubKey = null) {
     if (!passphrase) return false;
-    const pdk = this.crypto.derivePdk(passphrase, PBKDF2_ITERATIONS);
 
     const storedHash = await this.storage.get(STORED_PASSPHRASE_HASH_KEY);
-    if (storedHash) {
-      return this.crypto.sha256(pdk + ':' + seed) === storedHash;
+    const pdkToken = await this.storage.get(PDK_TOKEN_KEY);
+    if (!storedHash && !pdkToken) {
+      // No token stored — cannot verify (legacy ledger); allow through.
+      return true;
     }
 
-    const pdkToken = await this.storage.get(PDK_TOKEN_KEY);
-    if (pdkToken) {
-      try {
-        return this.crypto.decrypt(pdkToken, pdk) === VERIFY_TOKEN;
-      } catch {
-        return false;
+    for (const pdk of candidatePdks(this.crypto, passphrase, PBKDF2_ITERATIONS, identityPubKey)) {
+      if (storedHash && this.crypto.sha256(pdk + ':' + seed) === storedHash) {
+        return true;
+      }
+      if (pdkToken) {
+        try {
+          if (this.crypto.decrypt(pdkToken, pdk) === VERIFY_TOKEN) {
+            return true;
+          }
+        } catch {
+          // wrong key — try the next candidate
+        }
       }
     }
-
-    // No token stored — cannot verify (legacy ledger); allow through.
-    return true;
+    return false;
   }
 
   /** Rotate the device-cookie specifier so old-MK sessions re-auth. @private */
@@ -373,8 +380,11 @@ export class RekeyService {
       throw new Error('No stored recovery seed — cannot re-key.');
     }
 
-    // Two-secret gate: verify the current passphrase.
-    if (!(await this._verifyPassphrase(oldPassphrase, oldSeed))) {
+    // SR-04: per-user salt comes from the genesis identity_pub_key (when present).
+    const identityPubKey = identityPubKeyFromGenesis(blocks[0]);
+
+    // Two-secret gate: verify the current passphrase (per-user salt first).
+    if (!(await this._verifyPassphrase(oldPassphrase, oldSeed, identityPubKey))) {
       throw new Error('Incorrect passphrase.');
     }
 
@@ -387,7 +397,9 @@ export class RekeyService {
     // R3/R4: fresh seed + new key set.
     const newSeedValue = newSeed || this.mintNewSeed(oldSeed);
     const newMk = this.crypto.deriveMasterKey(newSeedValue);
-    const newPdk = this.crypto.derivePdk(newPassphrase, PBKDF2_ITERATIONS);
+    // SR-04: encrypt the new seed envelope with the per-user-salt PDK when a
+    // pub key is present; else fall back to the legacy fixed salt.
+    const newPdk = preferredPdk(this.crypto, newPassphrase, PBKDF2_ITERATIONS, identityPubKey);
 
     // Re-encrypt + re-seal the whole chain in memory (D4 atomic swap).
     const newBlocks = this._rebuildBlocks(blocks, {

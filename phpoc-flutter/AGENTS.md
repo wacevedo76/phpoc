@@ -37,8 +37,10 @@ maintain **behavioral parity** with the Python reference (`domain/ledger/chain.p
 - **Canonical seals only (ADR-029/029a):** every seal/verify path must go through the closed per-type
   whitelist via `json_utils.dart` `jsonSort` (`sealable_chain.dart`). No open-set/legacy seal builders.
 - **Cross-client invariants (do not break):** entry `hash` is ciphertext-bound (recompute after
-  re-encrypt); `content_hash` is plaintext-bound (carry unchanged through re-key); `derivePdk` salt is
-  canonical `session-salt` (600,000 iters) — never the dev shim; genesis wire `identity` is nested;
+  re-encrypt); `content_hash` is plaintext-bound (carry unchanged through re-key); the canonical PDK
+  salt is the **per-user salt** `SHA-256(identity_pub_key_hex.encode())[:16]` (600,000 iters), with the
+  fixed `session-salt` only as a legacy fallback for pre-migration ledgers — never the dev shim;
+  genesis wire `identity` is nested;
   `computeContentHash` KEEPs the `_enc` suffix on decrypted fields (§5.5/§6.1, plaintext-as-string);
   `verifyContentHash` tries KEEP-first, then strip, then indent2 fallback (Web/Python legacy).
 - **Re-key (C-2) is canonical:** `rekey_service.dart` re-encrypts `_enc`, recomputes ciphertext-bound

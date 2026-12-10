@@ -6,9 +6,29 @@
  */
 
 import { SyncResult } from './sync.js';
+import { candidatePdks, preferredPdk, identityPubKeyFromGenesis } from '../crypto/pdk.js';
 
 const PBKDF2_ITERATIONS = 600000;
 const PASSPHRASE_HASH_KEY = 'phpoc_passphrase_hash';
+const PDK_TOKEN_KEY = 'phpoc_pdk_token';
+const BLOCKS_KEY = 'ledger:blocks';
+const VERIFY_TOKEN = 'phpoc_pdk_verify';
+
+/**
+ * Read the identity public key from the stored genesis block, if present.
+ * @param {object} storage
+ * @returns {Promise<string|null>}
+ */
+async function readIdentityPubKey(storage) {
+  try {
+    const blocks = await storage.get(BLOCKS_KEY);
+    const genesis = Array.isArray(blocks) ? blocks[0] : blocks;
+    return identityPubKeyFromGenesis(genesis);
+  } catch {
+    // storage read failure — treat as "no pub key", legacy path
+  }
+  return null;
+}
 
 /**
  * Execute the re-authentication flow: derive MK → reconcile.
@@ -58,34 +78,35 @@ export async function performReauth(passphrase, storage, crypto, sync, iteration
   // 3. Verify passphrase — two-tier: fast hash, then PDK token.
   //    WASM authenticate() ignores passphrase (seed = MK).
   //    PDK depends on passphrase, so we encrypt a known token with it.
-  const PDK_TOKEN_KEY = 'phpoc_pdk_token';
-  try {
-    const storedHash = await storage.get(PASSPHRASE_HASH_KEY);
-    if (storedHash) {
-      const pdk = crypto.derivePdk(trimmed, iterations);
-      const computedHash = crypto.sha256(pdk + ':' + seed);
-      if (computedHash !== storedHash) {
-        throw new Error('Incorrect passphrase.');
+  //    SR-04: derive the PDK with the per-user salt (from the genesis
+  //    identity_pub_key) first, then fall back to the legacy fixed salt for
+  //    pre-migration ledgers that lack a stored pub key.
+  const identityPubKey = await readIdentityPubKey(storage);
+  const storedHash = await storage.get(PASSPHRASE_HASH_KEY);
+  const pdkToken = await storage.get(PDK_TOKEN_KEY);
+  let verifiedPdk = null;
+  if (storedHash || pdkToken) {
+    for (const pdk of candidatePdks(crypto, trimmed, iterations, identityPubKey)) {
+      if (storedHash && crypto.sha256(pdk + ':' + seed) === storedHash) {
+        verifiedPdk = pdk;
+        break;
       }
-    } else {
-      // Fallback: PDK-encrypted verification token
-      const pdkToken = await storage.get(PDK_TOKEN_KEY);
       if (pdkToken) {
-        const pdk = crypto.derivePdk(trimmed, iterations);
         try {
-          const decrypted = crypto.decrypt(pdkToken, pdk);
-          if (decrypted !== 'phpoc_pdk_verify') {
-            throw new Error('Incorrect passphrase.');
+          if (crypto.decrypt(pdkToken, pdk) === VERIFY_TOKEN) {
+            verifiedPdk = pdk;
+            break;
           }
         } catch {
-          throw new Error('Incorrect passphrase.');
+          // wrong key — try the next candidate
         }
       }
-      // No hash AND no token → first login after fix, can't verify
     }
-  } catch (err) {
-    if (err.message === 'Incorrect passphrase.') throw err;
+    if (!verifiedPdk) {
+      throw new Error('Incorrect passphrase.');
+    }
   }
+  // No hash AND no token → first login after fix, can't verify
 
   // 4. Derive master key
   let masterKey;
@@ -131,13 +152,14 @@ export async function performReauth(passphrase, storage, crypto, sync, iteration
     return { success: true, genesisMismatch: true };
   }
 
-  // 7. Store/refresh passphrase verification tokens on success
+  // 7. Store/refresh passphrase verification tokens on success (SR-04: use
+  //    the per-user-salt PDK when a pub key is present, else the fixed salt).
   try {
-    const pdk = crypto.derivePdk(trimmed, iterations);
-    const passphraseHash = crypto.sha256(pdk + ':' + seed);
-    await storage.set(PASSPHRASE_HASH_KEY, passphraseHash);
-    const pdkToken = crypto.encrypt('phpoc_pdk_verify', pdk);
-    await storage.set(PDK_TOKEN_KEY, pdkToken);
+    const pdk = verifiedPdk || preferredPdk(crypto, trimmed, iterations, identityPubKey);
+    if (pdk) {
+      await storage.set(PASSPHRASE_HASH_KEY, crypto.sha256(pdk + ':' + seed));
+      await storage.set(PDK_TOKEN_KEY, crypto.encrypt(VERIFY_TOKEN, pdk));
+    }
   } catch { /* non-critical */ }
 
   return { success: true, genesisMismatch: false };

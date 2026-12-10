@@ -7,7 +7,7 @@
 > **⚠️ Git operations require user approval.** Never run `git commit`/`git push` automatically. Ask first.
 >
 > **Full issue queue:** `docs/planning/BACKLOG.md`
-> **Security/compat findings (SR-01…SR-08):** `docs/design/flaws/ISSUES_TO_ADDRESS.md` §Security & Compatibility Review Findings — one lifecycle doc per finding in `docs/design/flaws/`
+> **Security/compat findings (SR-01…SR-09):** `docs/design/flaws/ISSUES_TO_ADDRESS.md` §Security & Compatibility Review Findings — one lifecycle doc per finding in `docs/design/flaws/`
 > **Completed milestones (archived):** `docs/planning/archive/` (…2026-08-29, **2026-10-08**)
 > **⚠️ Do NOT run `node --test` over the whole `phpoc-web/test/` dir** (71-min hang): `c2_live_rekey.mjs`/`c2_cli_rekey_verify.mjs` are stdin-driven Python subprocess helpers, `c2_fixture_gen.mjs` is a CLI generator. Run Node tests individually (`node test/<name>.mjs`) + `npx vitest run` for `.test.mjs` components.
 
@@ -27,7 +27,7 @@ User requested an architectural/functional change **before** the SESSION_HANDOFF
 - **Test creds:** `TEST_CREDENTIALS.md` (gitignored) — canonical source for Worker URL / API key / test ledger.
 
 ## Immediate Next Steps 🎯
-- **🔜 SR-04 PDK salt divergence** (Python per-user `SHA-256(identity_pub_key)[:16]` vs Web/Flutter fixed `"session-salt"`) — breaks cross-client restore and blocks SR-03. Next security finding per BACKLOG attack order.
+- **🟢 SR-04 PDK salt divergence — Phase 4 (REFACTOR) COMPLETE (core):** Web `CryptoService.derivePdkSalt`/`derivePdkWithSalt` (WASM `derive_pdk_with_salt`) wired into `chain.js`/`reauth.js`/`export_auth.js`/`rekey_service.js`; Flutter `CryptoService.derivePdkSalt`/`derivePdkWithSalt` (pointycastle) golden-verified; Python `derive_pdk_salt` 64-char-hex validation; PHPSPEC §2.1 + `phpoc-flutter/AGENTS.md` invariant fixed. Phase 4 extracted shared `phpoc-web/src/crypto/pdk.js` (`identityPubKeyFromGenesis`/`candidatePdks`/`preferredPdk`) deduping the 3× inlined copies. All suites GREEN (Python 15✓; Web 17✓ + reauth 20✓ + export 44✓ + rekey 29✓ + cross-client 18✓/2 skip + commonplace-rekey 7✓ + pbkdf2-salt 7✓ + identity-pub-key 8✓; Flutter 14✓; docs 3✓). ⚠️ **Remaining: Flutter Group D wiring** — `auth_service`/`onboarding_service`/`rekey_service` still call fixed-salt `derivePdk` at runtime; deferred on genesis `identity_pub_key` persistence seam (overlaps SR-06). F4/F5 closeout done (flaw doc 🟡 PARTIALLY RESOLVED; BACKLOG next → SR-03).
 - **🔜 ADR-034 P3 read-flow hash gate** (group G: `check_and_sync`/`_fastPath*` — equal → skip blob; different → pull+merge; missing → full pull+merge) — next ADR-034 phase after P2 mutation-flow wiring (COMPLETE, committed `537c5c6`). Then P4 polling removal + hash unification, P5 live Worker CAS E2E (⚠️ overlaps SR-05).
 - **🔜 CLI restore-from-cloud ↔ Flutter parity — Phase 1 DONE (blueprint):** `docs/planning/CLI_RESTORE_CLOUD_FLUTTER_PARITY_PHASE1.md` (29 assertions, groups A/C/D/E; WI-1 validation, WI-2 fail-open+`RestoreResult`, WI-3 genesis-preservation **decision-gated**, WI-4 device identity). Next: resolve WI-3 (option (a) Flutter-style vault-seed — needs ADR vs (b) keep re-seal), then Phase 2 (RED) for WI-1 → WI-2 → WI-4. ⚠️ WI-3 relates to SR-06/SR-08 (genesis) + SR-04 (PDK salt on restore).
 - **🔜 Commonplace web port — Slice 6 (shared key-rotation, hard-only) — Flutter Phase 2 (RED):** define the 48 hard-only assertions as tests. Blueprint `docs/planning/flutter/COMMONPLACE_BOOK_KEY_ROTATION_PHASE1.md`.
@@ -39,7 +39,7 @@ Security findings confirmed 2026-11-16 (external LLM review, source-level). Deta
 - **🟠 SR-02 — per-field encryption collapses to one boolean:** Flutter encrypts all of title/tags/comment when any one is selected; selected fields stay plaintext in local staging until commit.
 - **🟠 Seed & key-derivation hygiene (SR-03 + SR-04 + pre-existing leak):**
   - SR-03 — Web persists raw recovery seed in IndexedDB (`phpoc_seed`) + debug `console.log`; WASM `authenticate()` ignores passphrase so the stored seed *is* the MK.
-  - SR-04 — PDK salt diverges (Python per-user `SHA-256(identity_pub_key)[:16]` vs Web/Flutter fixed `"session-salt"`); breaks cross-client restore. **Blocks SR-03's proper fix.**
+  - SR-04 — PDK salt diverges (Python per-user `SHA-256(identity_pub_key)[:16]` vs Web/Flutter fixed `"session-salt"`). 🟡 **Partially fixed (2026-12-10):** Web/Python/docs + Flutter crypto primitive converged; remaining Flutter auth/rekey Group D wiring deferred (genesis `identity_pub_key` seam, overlaps SR-06). SR-03 now unblocked (Web derives per-user salt).
   - 🔴 Pre-existing credential leak (git history only — working tree neutralized): seed/passphrase/API-key/worker-url hardcoded in `onboarding_screen.dart:205-208` + `diag_verify.dart:19` (commits `a5b124e`/`08235f8`); history rewrite is user-initiated; only C-2 seed re-key truly nullifies the leaked seed.
 - **🟠 Worker hardening (SR-05 + SR-07 + J6–J10):**
   - SR-05 — remote staging writes lack atomic CAS (`If-Match` not honored/absent from CORS); cookie/`updated_at` guards are non-atomic read-check-then-write races.

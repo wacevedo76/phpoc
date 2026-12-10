@@ -118,14 +118,57 @@ class CryptoService {
   /// and iteration count. Uses a fixed salt for determinism.
   String derivePdk(String passphrase, int iterations) {
     _requireInitialized();
-    // Canonical salt matches Rust `PDK_SALT` / Web WASM `derive_pdk`:
-    // PBKDF2-HMAC-SHA256(passphrase, "session-salt", 600_000, 32).
-    // (Previously a dev-shim fixed salt; aligned to the cross-client scheme.)
+    // Legacy fixed-salt path (SR-04): matches Rust `PDK_SALT` / Web WASM
+    // `derive_pdk` — PBKDF2-HMAC-SHA256(passphrase, "session-salt", iters, 32).
+    // Canonical derivation is now the per-user salt via [derivePdkWithSalt];
+    // this fixed salt is only the fallback for pre-migration ledgers.
     const salt = 'session-salt';
     final derivator = PBKDF2KeyDerivator(HMac(SHA256Digest(), 64));
     derivator.init(
       Pbkdf2Parameters(
         utf8.encode(salt),
+        iterations,
+        32, // 32 bytes = 64 hex chars
+      ),
+    );
+    final passphraseBytes = Uint8List.fromList(utf8.encode(passphrase));
+    return _bytesToHex(derivator.process(passphraseBytes));
+  }
+
+  /// Derive the per-user PBKDF2 salt from the identity pub key (SR-04).
+  ///
+  /// Canonical: `salt = SHA-256(identity_pub_key_hex.encode())[:16]` (16 bytes),
+  /// returned as a 32-char lowercase hex string. The identity pub key is hashed
+  /// as a UTF-8 hex STRING (not raw bytes), matching Python `derive_pdk_salt`
+  /// and Web `CryptoService.derivePdkSalt`.
+  ///
+  /// Throws [CryptoException] if [identityPubKey] is empty or not a 64-char
+  /// hex string (SR-04 A6: fail fast on malformed identity).
+  String derivePdkSalt(String identityPubKey) {
+    _requireInitialized();
+    if (identityPubKey.isEmpty) {
+      throw CryptoException(
+        'identity_pub_key is required for per-user salt derivation',
+      );
+    }
+    _validateHex(identityPubKey, 64);
+    return sha256(identityPubKey).substring(0, 32);
+  }
+
+  /// Derive a PDK with an explicit per-user salt (SR-04).
+  ///
+  /// `PBKDF2-HMAC-SHA256(passphrase, salt_bytes, iterations, 32)` → 64-char hex.
+  /// The salt is decoded from [saltHex] (a 32-char / 16-byte hex string), so a
+  /// wrong-length or non-hex salt fails fast (SR-04 B6/B7) instead of producing
+  /// a silently-wrong key.
+  String derivePdkWithSalt(String passphrase, String saltHex, int iterations) {
+    _requireInitialized();
+    _validateHex(saltHex, 32);
+    final salt = Uint8List.fromList(_hexToBytes(saltHex));
+    final derivator = PBKDF2KeyDerivator(HMac(SHA256Digest(), 64));
+    derivator.init(
+      Pbkdf2Parameters(
+        salt,
         iterations,
         32, // 32 bytes = 64 hex chars
       ),
