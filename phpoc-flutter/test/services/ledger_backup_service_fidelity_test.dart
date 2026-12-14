@@ -76,8 +76,8 @@ CryptoService _freshCrypto() => (CryptoService()..initialize())..setMasterKey(mk
 LedgerChain _chain(CryptoService crypto) =>
     LedgerChain(crypto: crypto, store: _FakeStore());
 
-/// Build a validly-sealed 0.4.0 genesis chain map (no `date`, matching the
-/// Flutter `buildGenesisBlock` seal over {type, day_index, prev_hash, entries}).
+/// Build a validly-sealed canonical genesis chain map (sealed WITH `date`, per
+/// the ADR-029a whitelist {type, day_index, date, prev_hash, entries}).
 Map<String, dynamic> _buildGenesis(CryptoService crypto) {
   return _chain(crypto).buildGenesisBlock(
     username: 'u',
@@ -85,7 +85,6 @@ Map<String, dynamic> _buildGenesis(CryptoService crypto) {
     recoverySeedEnc: 'seed',
     identityPubKey: 'pk',
     identitySecretEncFallback: 'fb',
-    formatVersion: '0.4.0',
   );
 }
 

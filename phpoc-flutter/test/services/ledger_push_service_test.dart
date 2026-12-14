@@ -1690,13 +1690,13 @@ void main() {
   // I-17: Both Python and Flutter chain implementations use
   // `block_hash` as the genesis seal field, not `day_hash`.
   //
-  // Flutter genesis blocks do NOT include a `date` field in their
-  // sealed data. Adding `date` during export changes the seal
-  // computation domain, breaking cross-client verification.
+  // Canonical genesis blocks DO include a `date` field in their sealed
+  // data (SR-06). The seal is computed over: type, day_index, date,
+  // prev_hash, entries, original_hash.
   //
   // For cross-client compatibility, genesis push MUST:
   //   1. Use `block_hash` as the seal field (not `day_hash`)
-  //   2. NOT add a `date` field (not in original sealed data)
+  //   2. Include the `date` field (in the canonical seal data)
 
   group('L: Genesis push — seal field + no excess fields', () {
     late AppDatabase db;
@@ -1767,16 +1767,15 @@ void main() {
     });
 
     // L2
-    test('L2: Genesis push does NOT add a date field (not in original '
-        'sealed data)', () async {
-      // Flutter genesis blocks are sealed WITHOUT a date field.
-      // The sealed fields are: type, day_index, prev_hash, entries,
-      // format_version, key_version, username, email, recovery_seed_enc,
-      // identity_pub_key, identity_secret_enc_fallback.
-      // Adding date to the push would break seal verification on
-      // Python CLI and Web import.
+    test('L2: Genesis push includes a date field (sealed WITH date)',
+        () async {
+      // Canonical genesis IS sealed WITH `date` (SR-06). The seal is
+      // computed over: type, day_index, date, prev_hash, entries,
+      // original_hash. A genesis imported from an entries-only legacy
+      // data_enc reconstructs its `date` from the DB createdAt so the
+      // push stays canonical (and cross-client verifiable).
       await db.blockDao.insertBlock(Block(
-        blockId: 'gen-no-date-push',
+        blockId: 'gen-with-date-push',
         blockType: BlockType.genesis,
         blockIndex: 0,
         dataEnc: 'eyJ0aXRsZSI6InRlc3QifQ==',
@@ -1787,16 +1786,15 @@ void main() {
 
       final json = await _deobfuscateBlock(0);
 
-      // date must NOT be present on genesis
-      expect(json.containsKey('date'), isFalse,
-          reason: 'Genesis push must not add a date field — '
-              'Flutter genesis blocks are sealed without date. '
-              'Adding it breaks cross-client seal verification.');
+      // date MUST be present on genesis (canonical seal domain)
+      expect(json.containsKey('date'), isTrue,
+          reason: 'Genesis push must include a date field — '
+              'canonical genesis blocks are sealed WITH date.');
 
       // block_hash must still be present
       expect(json.containsKey('block_hash'), isTrue,
-          reason: 'block_hash must still be present when date is omitted');
-      expect(json['block_hash'], equals('gen-no-date-push'),
+          reason: 'block_hash must be present on genesis');
+      expect(json['block_hash'], equals('gen-with-date-push'),
           reason: 'block_hash value must equal blockId');
     });
 

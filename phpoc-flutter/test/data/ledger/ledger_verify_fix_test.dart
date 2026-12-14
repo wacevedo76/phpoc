@@ -461,7 +461,6 @@ void main() {
         recoverySeedEnc: 'seed',
         identityPubKey: 'pk',
         identitySecretEncFallback: 'fb',
-        formatVersion: '0.4.0',
       );
       chain.append(gen);
 

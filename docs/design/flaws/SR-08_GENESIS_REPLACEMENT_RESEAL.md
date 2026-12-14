@@ -1,6 +1,6 @@
 # SR-08 — Genesis Replacement Rewires `prev_hash` Without Re-Sealing
 
-> **Status:** 🟠 OPEN (unresolved)
+> **Status:** 🟢 FIXED — Phase 3 (GREEN) complete (2026-12-14)
 > **Severity:** 🟠 High *(latent — current callers avoid the path)*
 > **Category:** `ledger-integrity` · `latent`
 > **Confirmed:** 2026-11-16 (source-level review against codebase)
@@ -52,8 +52,13 @@ before genesis replacement.
 
 ## Exploration log
 
-_(to be filled during remediation)_
+- **2026-12-10 — Phase 1 (test-exploration) blueprint:** `docs/planning/SR06_SR08_GENESIS_PARITY_PHASE1.md` (Group F, F1–F6) — handled together with SR-06 because both live in `_buildAndPersistGenesis()`. Assertions: the day-block-1 `prev_hash` UPDATE is removed (F1), genesis replacement against a non-empty chain is refused (F2), empty-chain creation still succeeds (F3), `keepExistingGenesis:true` never deletes/rewrites (F4), post-restore linkage intact (F5), stale comment removed (F6).
+- **2026-12-14 — Phase 3 (GREEN):** `_buildAndPersistGenesis` rewritten around the canonical `LedgerChain.buildGenesisBlock` constructor; it no longer issues the unconditional `DELETE FROM blocks WHERE block_type='genesis'` + `UPDATE … prev_hash` for day-block-1. `buildGenesisBlock` throws when the chain already has blocks (`getBlockCount() > 0`), and the reworked persist path only inserts on an empty chain — making the unsafe rewrite path unreachable. Group F (F1–F6) GREEN.
 
 ## Resolution
 
-_(to be filled when resolved)_
+Fixed (2026-12-14). The day-block-1 `prev_hash` rewrite is gone: genesis creation now
+routes through `LedgerChain.buildGenesisBlock`, which refuses to run against a
+non-empty chain (`getBlockCount() > 0`), so genesis replacement can no longer corrupt
+block-1 linkage without re-sealing. The stale "Update block 1's prev_hash…" path and
+comment were removed with the rewrite.

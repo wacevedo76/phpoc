@@ -24,14 +24,14 @@ Confirmed by source-level review against the codebase (external LLM review, inde
 | SR-03 | 🟠 High | Web persists raw recovery seed in IndexedDB (`phpoc_seed`) + debug `console.log` | Med | SR-04 |
 | SR-04 | 🟡 Partially fixed | PDK salt diverges (Python per-user vs Web/Flutter fixed `"session-salt"`); Web/Python/docs + Flutter crypto primitive fixed, Flutter auth/rekey wiring pending | Med | — |
 | SR-05 | 🟠 High | Remote staging writes lack atomic CAS (`If-Match` not honored/absent from CORS) | Med | — |
-| SR-06 | 🟠 High | Flutter genesis seal vs stored `data_enc` mismatch (seals `date`, stores `{seed}`) | Med | — |
+| SR-06 | 🟢 Fixed | Flutter genesis seal vs stored `data_enc` mismatch (seals `date`, stores `{seed}`) + two divergent genesis constructors | Med | — | ✅ 4-phase TDD complete (2026-12-14, handled with SR-08) |
 | SR-07 | 🟠 High (deploy) | Worker fails open when `PHPOC_API_KEY` unset | Low | — |
-| SR-08 | 🟠 High (latent) | Genesis replacement rewires `prev_hash` without re-sealing | Low | — |
+| SR-08 | 🟢 Fixed | Genesis replacement rewires `prev_hash` without re-sealing | Low | — | ✅ 4-phase TDD complete (2026-12-14, handled with SR-06) |
 | SR-09 | 🟡 Medium | Legacy short-format decrypt key-disambiguation heuristic is non-deterministic (~4% wrong plaintext / flaky F1) | Low | — |
 
 **Recommended attack order:** SR-01 → SR-04 → SR-06 → SR-03 → SR-05 → SR-07 → SR-02 → SR-08.
 
-**Next action:** SR-01 ✅ fixed (2026-12-10). SR-04 🟡 core fixed (2026-12-10: Web/Python/docs + Flutter crypto primitive; remaining Flutter auth/rekey Group D wiring is deferred on the genesis `identity_pub_key` seam — overlaps SR-06). Proceed to SR-03 (unblocked now that Web derives the per-user salt consistently). SR-09 (🟡, filed 2026-12-10) is queued independently — low priority.
+**Next action:** SR-01 ✅ fixed (2026-12-10). SR-04 🟡 core fixed (2026-12-10: Web/Python/docs + Flutter crypto primitive). **SR-06 + SR-08 ✅ FIXED (2026-12-14, 4-phase TDD):** `docs/planning/SR06_SR08_GENESIS_PARITY_PHASE1.md` (54 assertions) + `phpoc-flutter/test/services/sr06_sr08_genesis_parity_test.dart` GREEN `+54`; canonical nested-`identity` genesis + `date`-sealed + SR-08 rewrite removed; full suite `+2248 ~4`. **Next: SR-04 Group D wiring** (Flutter `auth_service`/`onboarding_service`/`rekey_service` runtime per-user-salt PDK) — now unblocked by the persisted genesis `identity_pub_key` seam. Then SR-03 (Web raw seed in IndexedDB), SR-07 (Worker fail-open), SR-05 (atomic CAS), SR-02. SR-09 (🟡, filed 2026-12-10) queued independently — low priority.
 
 ---
 

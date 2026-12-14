@@ -36,9 +36,9 @@ has its own lifecycle document in this directory:
 | SR-03 | 🟠 High | Web persists the raw recovery seed in IndexedDB | [`SR-03_WEB_SEED_INDEXEDDB.md`](SR-03_WEB_SEED_INDEXEDDB.md) |
 | SR-04 | 🟠 High | PDK salt derivation diverges across clients | [`SR-04_PDK_SALT_DIVERGENCE.md`](SR-04_PDK_SALT_DIVERGENCE.md) |
 | SR-05 | 🟠 High | Remote staging writes lack atomic compare-and-swap | [`SR-05_STAGING_CAS_MISSING.md`](SR-05_STAGING_CAS_MISSING.md) |
-| SR-06 | 🟠 High | Flutter genesis seal vs stored `data_enc` mismatch | [`SR-06_GENESIS_SEAL_MISMATCH.md`](SR-06_GENESIS_SEAL_MISMATCH.md) |
+| SR-06 | 🟢 Fixed | Flutter genesis seal vs stored `data_enc` mismatch | [`SR-06_GENESIS_SEAL_MISMATCH.md`](SR-06_GENESIS_SEAL_MISMATCH.md) |
 | SR-07 | 🟠 High (deployment-dependent) | Worker fails open when the API key is unset | [`SR-07_WORKER_FAIL_OPEN.md`](SR-07_WORKER_FAIL_OPEN.md) |
-| SR-08 | 🟠 High (latent) | Genesis replacement rewires `prev_hash` without re-sealing | [`SR-08_GENESIS_REPLACEMENT_RESEAL.md`](SR-08_GENESIS_REPLACEMENT_RESEAL.md) |
+| SR-08 | 🟢 Fixed | Genesis replacement rewires `prev_hash` without re-sealing | [`SR-08_GENESIS_REPLACEMENT_RESEAL.md`](SR-08_GENESIS_REPLACEMENT_RESEAL.md) |
 | SR-09 | 🟡 Medium | Legacy short-format decrypt key-disambiguation heuristic is non-deterministic (~4% wrong plaintext / flaky F1) | [`SR-09_LEGACY_SHORT_DECRYPT_HEURISTIC.md`](SR-09_LEGACY_SHORT_DECRYPT_HEURISTIC.md) |
 
 **Recommended attack order:** SR-01 → SR-04 → SR-06 → SR-03 → SR-05 → SR-07 → SR-02 → SR-08.

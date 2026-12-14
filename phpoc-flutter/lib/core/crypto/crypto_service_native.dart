@@ -1,7 +1,7 @@
 /// Native crypto service backed by the frb_generated.dart Dart implementation
 /// of the Rust `phpoc-crypto-core` API surface.
 ///
-/// Mirrors the [CryptoService] public API exactly — 29 public methods.
+/// Mirrors the [CryptoService] public API exactly — 30 public methods.
 /// Delegates to `frb_generated.dart` which implements all 23 Rust FFI functions
 /// in pure Dart with byte-compatible output.
 ///
@@ -11,6 +11,7 @@
 library crypto_service_native;
 
 import 'dart:convert' show json;
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'frb_generated.dart' as frb;
@@ -203,6 +204,13 @@ class CryptoServiceNative {
     return frb.generateDeviceSpecifier();
   }
 
+  String generateIdentitySecret() {
+    _requireInit();
+    // 32 raw bytes → 64-char hex (PHPSPEC §2.7.1). Pure-Dart secure random —
+    // not part of the 23 Rust FFI functions in frb_generated.dart.
+    return _bytesToHex(_randomBytes(32));
+  }
+
   // ── Content Hash ──────────────────────────────────────────────
 
   String computeEntryHash(Map<String, dynamic> data) {
@@ -279,6 +287,14 @@ class CryptoServiceNative {
       result[i ~/ 2] = byte;
     }
     return result;
+  }
+
+  /// Cryptographically secure random bytes (matches frb_generated._randomBytes).
+  static Uint8List _randomBytes(int length) {
+    final rng = Random.secure();
+    return Uint8List.fromList(
+      List<int>.generate(length, (_) => rng.nextInt(256)),
+    );
   }
 
   /// Convert byte list to lowercase hex string.

@@ -103,10 +103,10 @@ class PhpSpecFormat {
     final sealedDayIndex = encodedMap[kDayIndex];
     final dayIndex = sealedDayIndex is int ? sealedDayIndex : block.blockIndex;
 
-    // `date` is carried from the sealed map when present (genesis is sealed
-    // without date on the Flutter side, so it emits none), falling back to
-    // the DB createdAt for legacy entries-only data_enc. Must be placed
-    // before prev_hash so key order matches the seal payload.
+    // `date` is carried from the sealed map when present (canonical genesis
+    // IS sealed WITH date), falling back to the DB createdAt for legacy
+    // entries-only data_enc. Must be placed before prev_hash so key order
+    // matches the seal payload.
     final result = <String, dynamic>{
       kType: typeStr,
       kDayIndex: dayIndex,
@@ -117,7 +117,7 @@ class PhpSpecFormat {
     final sealedDate = encodedMap[kDate];
     if (sealedDate is String && sealedDate.isNotEmpty) {
       result[kDate] = sealedDate;
-    } else if (typeStr != typeGenesis) {
+    } else {
       result[kDate] = FormatUtils.epochToIsoDate(block.createdAt);
     }
     // Canonical summaries carry their calendar identity (ADR-029a); carry

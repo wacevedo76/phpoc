@@ -676,6 +676,21 @@ void main() {
       final s2 = service.generateDeviceSpecifier();
       expect(s1, isNot(s2));
     });
+
+    // H6 — generateIdentitySecret returns 64-char lowercase hex
+    test('H6: generateIdentitySecret returns 64-char lowercase hex', () {
+      final secret = service.generateIdentitySecret();
+      expect(secret.length, 64);
+      expect(RegExp(r'^[0-9a-f]{64}$').hasMatch(secret), isTrue);
+    });
+
+    // H7 — consecutive generateIdentitySecret calls differ
+    test('H7: consecutive generateIdentitySecret calls return different values',
+        () {
+      final s1 = service.generateIdentitySecret();
+      final s2 = service.generateIdentitySecret();
+      expect(s1, isNot(s2));
+    });
   });
 
   // ═══════════════════════════════════════════════════════════════

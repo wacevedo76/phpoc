@@ -327,4 +327,30 @@ void main() {
       );
     });
   });
+
+  // ═══════════════════════════════════════════════════════════════
+  // Group S: secretToHex ↔ hexToSecret (identity-secret bridge)
+  // ═══════════════════════════════════════════════════════════════
+
+  group('S: secretToHex ↔ hexToSecret', () {
+    test('S1: hexToSecret is the exact inverse of secretToHex', () {
+      final raw = String.fromCharCodes([0x00, 0x7f, 0x80, 0xff, 0xab]);
+      expect(hexToSecret(secretToHex(raw)!), raw);
+    });
+
+    test('S2: round-trip a 32-byte identity secret preserves every byte', () {
+      final hex = List.generate(64, (i) => '0123456789abcdef'[i % 16]).join();
+      final raw = hexToSecret(hex);
+      expect(raw.length, 32);
+      expect(secretToHex(raw), hex);
+    });
+
+    test('S3: hexToSecret throws on odd-length input', () {
+      expect(() => hexToSecret('abc'), throwsFormatException);
+    });
+
+    test('S4: hexToSecret throws on non-hex input', () {
+      expect(() => hexToSecret('zz'), throwsFormatException);
+    });
+  });
 }

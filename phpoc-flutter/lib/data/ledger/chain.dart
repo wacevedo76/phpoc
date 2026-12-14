@@ -1,4 +1,5 @@
 import 'package:phpoc_flutter/core/crypto/crypto_service.dart';
+import 'package:phpoc_flutter/core/utils/format_utils.dart';
 import 'package:phpoc_flutter/data/ledger/helpers.dart'
     show
         getBlockHash,
@@ -70,7 +71,16 @@ class LedgerChain with SealableChain {
   // Block Building
   // ═══════════════════════════════════════════════════════════════
 
-  /// Build and append a genesis block.
+  /// Build a canonical genesis block (does NOT append to the chain).
+  ///
+  /// Produces the canonical nested-identity shape shared with Web
+  /// `chain.js buildGenesisBlock` and Python `core/factory.py` (ADR-029a / I-07):
+  ///
+  ///   * `identity` is a nested object (never a seal input);
+  ///   * `date` IS sealed (ISO-8601, part of the ADR-029a whitelist);
+  ///   * `format_version` / `key_version` are metadata and are NOT emitted;
+  ///   * `block_hash` = seal over `{type, day_index, date, prev_hash, entries}`;
+  ///   * `identity_seal` = HMAC-SHA256(block_hash, identity_secret).
   ///
   /// Throws if the chain already has blocks.
   Map<String, dynamic> buildGenesisBlock({
@@ -79,31 +89,35 @@ class LedgerChain with SealableChain {
     required String recoverySeedEnc,
     required String identityPubKey,
     required String identitySecretEncFallback,
-    String formatVersion = '0.4.0',
   }) {
     if (getBlockCount() > 0) {
       throw Exception('Ledger already has blocks — cannot create genesis');
     }
 
+    final nowSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final date = FormatUtils.epochToIsoDate(nowSeconds);
+
     final gen = <String, dynamic>{
       'type': 'genesis',
       'day_index': 0,
+      'date': date,
+      'identity': <String, dynamic>{
+        'username': username,
+        'email': email,
+        'recovery_seed_enc': recoverySeedEnc,
+        'identity_pub_key': identityPubKey,
+        'identity_secret_enc_fallback': identitySecretEncFallback,
+      },
       'prev_hash': '0' * 64,
       'entries': <Map<String, dynamic>>[],
-      'format_version': formatVersion,
-      'key_version': 1,
-      'username': username,
-      'email': email,
-      'recovery_seed_enc': recoverySeedEnc,
-      'identity_pub_key': identityPubKey,
-      'identity_secret_enc_fallback': identitySecretEncFallback,
     };
 
-    // Compute block_hash: seal over the genesis content
+    // Compute block_hash: seal over the canonical ADR-029a whitelist
+    // (type, day_index, date, prev_hash, entries). `identity` is never sealed.
     final blockHash = sealBlock(gen);
     gen['block_hash'] = blockHash;
 
-    // Identity seal over block_hash
+    // Identity seal over block_hash (identity secret, not MK).
     if (_identitySecretHex != null) {
       gen['identity_seal'] = crypto.sign(blockHash, _identitySecretHex);
     }

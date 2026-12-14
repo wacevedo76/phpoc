@@ -212,9 +212,10 @@ class LedgerBackupService {
   /// and any of day_index/date/month/year/entries present in [source]) so
   /// `LedgerBlockStore._blockToMap` can reconstruct `date`, `month`/`year`,
   /// and resolvable seals for `verify()`. Only fields present in [source]
-  /// are carried: a genesis has no sealed `date`, and summaries carry
-  /// `month`/`year` instead of `day_index`. Legacy entries-only `data_enc`
-  /// (Bug C) is still handled as a read fallback in `store_adapters.dart`.
+  /// are carried: summaries carry `month`/`year` instead of `day_index`, and
+  /// genesis carries a sealed `date` + nested `identity`. Legacy entries-only
+  /// `data_enc` (Bug C) is still handled as a read fallback in
+  /// `store_adapters.dart`.
   String _serializeCanonicalMap({
     required String type,
     required String prevHash,

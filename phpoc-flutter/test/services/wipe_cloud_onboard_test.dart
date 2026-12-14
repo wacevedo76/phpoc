@@ -492,13 +492,11 @@ void main() {
         final block = jsonDecode(json) as Map<String, dynamic>;
         expect(block.containsKey('type'), isTrue);
         expect(block.containsKey('day_index'), isTrue);
-        // Genesis is sealed without date — only non-genesis blocks have it
-        if (block['type'] == 'genesis') {
-          expect(block.containsKey('date'), isFalse,
-              reason: 'Genesis must not include date field');
-        } else {
-          expect(block.containsKey('date'), isTrue);
-        }
+        // Canonical genesis IS sealed WITH date (SR-06); every block
+        // carries a `date` recovered from the sealed map or, for entries-only
+        // legacy data_enc, the DB createdAt.
+        expect(block.containsKey('date'), isTrue,
+            reason: 'Every block, including genesis, must include date');
         expect(block.containsKey('prev_hash'), isTrue);
         expect(block.containsKey('entries'), isTrue);
         expect(block.containsKey('block_hash'), isTrue);

@@ -102,10 +102,11 @@ void main() {
         identitySecretEncFallback: 'fallback-xyz',
       );
 
-      expect(gen['username'], 'alice');
-      expect(gen['email'], 'alice@test.com');
-      expect(gen['recovery_seed_enc'], 'seed-encrypted');
-      expect(gen['identity_pub_key'], 'pubkey-abc');
+      final identity = gen['identity'] as Map<String, dynamic>;
+      expect(identity['username'], 'alice');
+      expect(identity['email'], 'alice@test.com');
+      expect(identity['recovery_seed_enc'], 'seed-encrypted');
+      expect(identity['identity_pub_key'], 'pubkey-abc');
     });
 
     // B3 — buildGenesisBlock includes identity_secret_enc_fallback
@@ -119,7 +120,10 @@ void main() {
         identityPubKey: 'key-123',
         identitySecretEncFallback: 'fallback-secret',
       );
-      expect(gen['identity_secret_enc_fallback'], 'fallback-secret');
+      expect(
+        (gen['identity'] as Map<String, dynamic>)['identity_secret_enc_fallback'],
+        'fallback-secret',
+      );
     });
 
     // B4 — buildGenesisBlock computes block_hash (not day_hash)
@@ -836,7 +840,6 @@ void main() {
         recoverySeedEnc: 'seed',
         identityPubKey: 'pk',
         identitySecretEncFallback: 'fb',
-        formatVersion: '0.4.0',
       );
       chain.append(gen);
 
@@ -867,8 +870,11 @@ void main() {
         recoverySeedEnc: 'seed',
         identityPubKey: 'pk',
         identitySecretEncFallback: 'fb',
-        formatVersion: '0.3.0',
       );
+      // Legacy genesis format_version < 0.4.0: inject the field post-build.
+      // buildGenesisBlock no longer emits format_version (the canonical shape
+      // implies 0.4.0+); format_version is metadata and is never sealed.
+      gen['format_version'] = '0.3.0';
       chain.append(gen);
 
       final genHash = getBlockHash(gen);
@@ -898,7 +904,6 @@ void main() {
         recoverySeedEnc: 'seed',
         identityPubKey: 'pk',
         identitySecretEncFallback: 'fb',
-        formatVersion: '0.4.0',
       );
       chain.append(gen);
 

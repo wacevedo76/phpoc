@@ -9,9 +9,10 @@ import '../../core/models/block.dart';
 import '../../core/models/pull_result.dart';
 import '../../core/utils/decrypt_helpers.dart';
 import '../../core/utils/id_utils.dart';
-import '../../core/utils/format_utils.dart';
-import '../../core/utils/json_utils.dart';
 import '../../data/commonplace/commonplace_service.dart';
+import '../../data/ledger/chain.dart';
+import '../../data/ledger/helpers.dart' show hexToSecret;
+import '../../data/ledger/store_adapters.dart';
 import '../../data/storage/database.dart';
 import '../../data/storage/preferences.dart';
 import '../../data/storage/secure_preferences.dart';
@@ -927,75 +928,75 @@ class OnboardingService with DecryptHelpers {
     await db.setSeedVault(encryptedSeed);
   }
 
-  /// Build a genesis block and persist it to the database.
+  /// Build a canonical nested-identity genesis block and persist it.
   ///
-  /// The genesis stores the seed encrypted with PDK:
-  ///   data_enc = base64(json({"seed": encrypt(seedB64, pdk)}))
-  ///   identity_seal = HMAC-SHA256(MK, data_enc)
+  /// The genesis block carries the full sealed map in `data_enc` (not the
+  /// legacy `{"seed": …}` payload) so export→import round-trips losslessly and
+  /// on-device `verify()` stays GREEN (SR-06). It also signs `block_hash` with
+  /// a device identity secret (D4/D7) and encrypts `recovery_seed_enc` under
+  /// the per-user PDK salt (SR-04).
   ///
-  /// The block seal is computed with [jsonSort] (sorted keys) for
-  /// cross-client verifiability. Previously [json.encode] was used which
-  /// produces non-deterministic key ordering (RC1 fix).
+  /// SR-08: this path is only ever reached on an empty chain (fresh create or
+  /// seed import after `_ensureNoLedger`/`clearAllData`). It never deletes or
+  /// rewrites an existing genesis block, so a non-empty chain cannot be
+  /// corrupted by a replacement.
   Future<void> _buildAndPersistGenesis(
     String passphrase,
     String seedB64,
   ) async {
-    // Derive PDK and MK
-    final pdk = crypto.derivePdk(passphrase, CryptoService.pdkIterations);
+    // Derive MK and cache it (D1: MK cached before downstream decryption).
     final mk = crypto.deriveMasterKey(seedB64);
-
-    // Cache MK so downstream operations (staging seeding, entry decryption)
-    // have access to the key without requiring a separate re-auth step.
     crypto.setMasterKey(mk);
 
-    // Encrypt seed base64 string with PDK (seedB64 is already a valid UTF-8 string)
-    final encryptedSeed = crypto.encrypt(seedB64, pdk);
+    // Generate the device-scoped identity secret (32 random bytes as a 64-char
+    // hex string) and derive its public key (raw-bytes SHA-256, PHPSPEC §2.7.1).
+    final identitySecretHex = crypto.generateIdentitySecret();
+    final identityPubKey = crypto.identityPubKey(identitySecretHex);
 
-    // Build genesis data JSON
-    final genesisData = json.encode({'seed': encryptedSeed});
-    final dataEncB64 = base64.encode(utf8.encode(genesisData));
+    // Encrypt the recovery seed under the PER-USER PDK salt (SR-04), not the
+    // legacy fixed session-salt.
+    final pdkSalt = crypto.derivePdkSalt(identityPubKey);
+    final pdk = crypto.derivePdkWithSalt(
+      passphrase,
+      pdkSalt,
+      CryptoService.pdkIterations,
+    );
+    final recoverySeedEnc = crypto.encrypt(seedB64, pdk);
 
-    // Identity seal (HMAC of data_enc — bound to the encrypted seed data)
-    final identitySeal = crypto.seal(dataEncB64, mk);
+    // Encrypt the identity secret under MK for recovery fallback (D8).
+    final identitySecretEncFallback = crypto.encrypt(identitySecretHex, mk);
 
-    // Block hash: use jsonSort (sorted keys) for cross-client verifiability.
-    // json.encode() produces unsorted output (RC1) — jsonSort is canonical.
-    final now = DateTime.now();
-    final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
-    final genesisPayloadObj = {
-      'type': 'genesis',
-      'day_index': 0,
-      'date': FormatUtils.epochToIsoDate(nowSeconds),
-      'prev_hash': Block.genesisPrevHash,
-      'entries': <dynamic>[],
-    };
-    final genesisPayload = jsonSort(genesisPayloadObj);
-    final blockId = crypto.seal(genesisPayload, mk);
+    // Build the canonical genesis via the single LedgerChain constructor
+    // (SR-06: one source of truth — no divergent manual payload). The
+    // identity secret is passed as raw bytes (the constructor hex-encodes it
+    // via secretToHex before signing), so decode the hex string first.
+    final chain = LedgerChain(
+      crypto: crypto,
+      store: LedgerBlockStore(db.blockDao),
+      identitySecret: hexToSecret(identitySecretHex),
+    );
+    final genesisMap = chain.buildGenesisBlock(
+      username: '',
+      email: '',
+      recoverySeedEnc: recoverySeedEnc,
+      identityPubKey: identityPubKey,
+      identitySecretEncFallback: identitySecretEncFallback,
+    );
 
-    // Replace any existing genesis block(s) from R2 import with Flutter format.
-    // R2 blocks may use cross-client genesis structures that AuthService can't read.
-    await db.customStatement('DELETE FROM blocks WHERE block_type = ?', [
-      'genesis',
-    ]);
+    // Persist the FULL canonical map as data_enc (not {"seed"}) so the sealed
+    // date + nested identity survive the DB round-trip.
+    final nowSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     await db.blockDao.insertBlock(
       Block(
-        blockId: blockId,
+        blockId: genesisMap['block_hash'] as String,
         blockType: BlockType.genesis,
         blockIndex: 0,
         keyVersion: 1,
-        dataEnc: dataEncB64,
-        identitySeal: identitySeal,
+        dataEnc: base64.encode(utf8.encode(jsonEncode(genesisMap))),
+        identitySeal: genesisMap['identity_seal'] as String?,
         prevHash: Block.genesisPrevHash,
         createdAt: nowSeconds,
       ),
-    );
-
-    // Update block 1's prev_hash to point to the new genesis block.
-    // Without this, replacing genesis creates a chain linkage break
-    // because block 1 still points to the old genesis hash.
-    await db.customStatement(
-      'UPDATE blocks SET prev_hash = ? WHERE block_type = ? AND block_index = ?',
-      [blockId, BlockType.day.name, 1],
     );
   }
 }

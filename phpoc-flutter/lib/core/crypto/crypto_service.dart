@@ -17,7 +17,7 @@ class CryptoException implements Exception {
 
 /// Crypto service implementing the full PHPOC crypto contract.
 ///
-/// Implements the 29-method [CryptoService] interface contract defined by
+/// Implements the 30-method [CryptoService] interface contract defined by
 /// the Phase 1 blueprint (docs/planning/flutter/CRYPTO_FFI_PHASE1.md).
 ///
 /// Uses `package:pointycastle` for AES-128-CTR and PBKDF2-SHA256,
@@ -623,6 +623,14 @@ class CryptoService {
     _requireInitialized();
     final bytes = _randomBytes(32);
     return base64.encode(bytes);
+  }
+
+  /// Generate a random 32-byte identity secret as a 64-char hex string
+  /// (PHPSPEC §2.7.1). Unlike a recovery seed (base64), the identity secret is
+  /// a raw 32-byte value that is hex-encoded for storage/signing.
+  String generateIdentitySecret() {
+    _requireInitialized();
+    return _bytesToHex(_randomBytes(32));
   }
 
   /// Generate a random UUID v4 string.

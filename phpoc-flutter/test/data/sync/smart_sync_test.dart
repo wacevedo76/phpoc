@@ -518,18 +518,26 @@ void main() {
 
         await h.sync.smartSync();
 
-        final remoteBlock1 = h.transport.remote['ledger/blocks/000001.json'];
-        expect(remoteBlock1, isNotNull,
-            reason: 'the freshly committed day block (index 1) is pushed');
-        final decoded = h.crypto.deobfuscateBlob(
-            remoteBlock1!, h.crypto.getMasterKey()!);
-        final map = json.decode(decoded) as Map<String, dynamic>;
-        final entries = map['entries'] as List<dynamic>;
-        expect(
-          entries.any((e) => (e['data'] as Map)['activity_id'] == 'A10id01'),
-          isTrue,
-          reason: 'the committed block pushed to R2 seals the synced entry',
-        );
+        // The committed day block may be preceded by summary blocks: the
+        // canonical genesis now carries a `date` (SR-06), so a month/year
+        // boundary between the genesis date and the entry date inserts a
+        // summary block (matching Python `summary_policy`). Find the pushed
+        // block that seals the committed entry, whatever its index.
+        final mk = h.crypto.getMasterKey()!;
+        var found = false;
+        for (final e in h.transport.remote.entries) {
+          if (!e.key.startsWith('ledger/blocks/')) continue;
+          final decoded = h.crypto.deobfuscateBlob(e.value, mk);
+          final map = json.decode(decoded) as Map<String, dynamic>;
+          final entries = map['entries'] as List<dynamic>? ?? const [];
+          if (entries.any(
+              (entry) => (entry['data'] as Map)['activity_id'] == 'A10id01')) {
+            found = true;
+            break;
+          }
+        }
+        expect(found, isTrue,
+            reason: 'the committed block pushed to R2 seals the synced entry');
         await h.close();
       },
     );

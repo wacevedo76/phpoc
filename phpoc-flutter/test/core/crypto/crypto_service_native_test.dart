@@ -94,9 +94,9 @@ void main() {
       );
     });
 
-    // H8 — public API surface matches existing 29-method contract
+    // H8 — public API surface matches existing 30-method contract
     test('H8: CryptoServiceNative public API has all expected methods', () {
-      // Verify all 29 public methods exist (compile-time check passes if
+      // Verify all 30 public methods exist (compile-time check passes if
       // they're declared in the class — runtime exercises them).
       expect(service, isA<CryptoServiceNative>());
 
@@ -149,10 +149,11 @@ void main() {
           () => service.deriveDeviceId(mkHex, 'secret'), returnsNormally);
       expect(() => service.getDeviceSecret(mkHex), returnsNormally);
 
-      // Random (3)
+      // Random (4)
       expect(() => service.generateSeed(), returnsNormally);
       expect(() => service.generateUuid(), returnsNormally);
       expect(() => service.generateDeviceSpecifier(), returnsNormally);
+      expect(() => service.generateIdentitySecret(), returnsNormally);
 
       // Content Hash (2)
       expect(

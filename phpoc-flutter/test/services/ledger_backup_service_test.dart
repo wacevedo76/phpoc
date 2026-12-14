@@ -89,9 +89,9 @@ void main() {
       final b = blocks[0] as Map<String, dynamic>;
       expect(b['type'], 'genesis');
       expect(b['day_index'], 0);
-      // Genesis is sealed without date — must not emit it
-      expect(b.containsKey('date'), isFalse,
-          reason: 'Genesis must not include date (not in seal data)');
+      // Genesis IS sealed WITH date (SR-06) — must emit it
+      expect(b.containsKey('date'), isTrue,
+          reason: 'Genesis must include date (sealed WITH date)');
       expect(b.containsKey('prev_hash'), isTrue);
       expect(b.containsKey('entries'), isTrue);
       // Genesis seal field is block_hash (I-17), matching Python + Flutter chain
@@ -240,9 +240,9 @@ void main() {
       // Must use PHPSPEC field names
       expect(b.containsKey('type'), isTrue);
       expect(b.containsKey('day_index'), isTrue);
-      // Genesis is sealed without date
-      expect(b.containsKey('date'), isFalse,
-          reason: 'Genesis must not include date field');
+      // Genesis IS sealed WITH date (SR-06)
+      expect(b.containsKey('date'), isTrue,
+          reason: 'Genesis must include date field');
       expect(b.containsKey('prev_hash'), isTrue);
       expect(b.containsKey('entries'), isTrue);
       // Genesis seal field is block_hash (I-17)
@@ -934,37 +934,33 @@ void main() {
     });
 
     // F2
-    test('F2: Genesis export does NOT add a date field (not in original '
-        'sealed data)', () async {
-      // Flutter's LedgerChain.buildGenesisBlock() creates genesis without
-      // a `date` field. The seal was computed over: type, day_index,
-      // prev_hash, entries, format_version, key_version, username, email,
-      // recovery_seed_enc, identity_pub_key, identity_secret_enc_fallback.
-      // Adding `date` to the export would cause seal verification to fail
-      // on Python CLI (which includes all non-excluded fields in seal
-      // computation) and Web (same).
+    test('F2: Genesis export includes a date field (sealed WITH date)',
+        () async {
+      // Canonical genesis IS sealed WITH `date` (SR-06). The seal is
+      // computed over: type, day_index, date, prev_hash, entries,
+      // original_hash. A genesis imported from an entries-only legacy
+      // data_enc reconstructs its `date` from the DB createdAt so the
+      // export stays canonical (and cross-client verifiable).
       await _insertBlock(db,
-        blockId: 'genesis-no-date',
+        blockId: 'genesis-with-date',
         type: BlockType.genesis,
         blockIndex: 0,
         identitySeal: 'seal-val',
-        createdAt: 1_700_000_000, // some epoch value exists in DB
+        createdAt: 1_700_000_000, // epoch seconds in DB
       );
 
       final json = await service.exportToJson();
       final blocks = jsonDecode(json) as List;
       final b = blocks[0] as Map<String, dynamic>;
 
-      // date must NOT be present on genesis
-      expect(b.containsKey('date'), isFalse,
-          reason: 'Genesis export must not add a date field — '
-              'Flutter genesis blocks are sealed without date. '
-              'Adding it breaks cross-client seal verification.');
+      // date MUST be present on genesis (canonical seal domain)
+      expect(b.containsKey('date'), isTrue,
+          reason: 'Genesis export must include a date field — '
+              'canonical genesis blocks are sealed WITH date.');
 
-      // block_hash must still be present (defense-in-depth)
+      // block_hash must still be present
       expect(b.containsKey('block_hash'), isTrue,
-          reason: 'block_hash must still be present on genesis when date '
-              'is omitted');
+          reason: 'block_hash must be present on genesis');
     });
 
     // F3

@@ -1,6 +1,6 @@
 # SR-06 — Flutter Genesis Seal Input vs Stored `data_enc` Mismatch
 
-> **Status:** 🟠 OPEN (unresolved)
+> **Status:** 🟢 FIXED — Phase 3 (GREEN) complete (2026-12-14)
 > **Severity:** 🟠 High
 > **Category:** `cross-client` · `seal`
 > **Confirmed:** 2026-11-16 (source-level review against codebase)
@@ -60,8 +60,15 @@ and likely `verify()`; requires a cross-client genesis round-trip test.
 
 ## Exploration log
 
-_(to be filled during remediation)_
+- **2026-12-10 — Phase 1 (test-exploration) blueprint:** `docs/planning/SR06_SR08_GENESIS_PARITY_PHASE1.md` — 54 assertions across groups A–G, converging Flutter's fresh-genesis path on the canonical nested-`identity` shape (Web `buildGenesisBlock` = reference). Key finding: all three clients seal `date` for genesis (whitelist `{type, day_index, date, prev_hash, entries, original_hash}`), and `identity` is OUTSIDE the seal; Flutter's `_buildAndPersistGenesis` additionally never generates an identity secret and seals `identity_seal` over `data_enc` with MK (divergent). Open decision: option (c) — introduce the device identity secret (matches Flutter AGENTS "genesis wire identity is nested" invariant, unblocks SR-04/SR-03/WI-3).
+- **2026-12-10 — Phase 2 (RED):** `phpoc-flutter/test/services/sr06_sr08_genesis_parity_test.dart` — 54 tests, `+18 -36` RED-by-design.
+- **2026-12-14 — Phase 3 (GREEN):** `chain.dart buildGenesisBlock` unified into the single canonical nested-`identity` constructor (seals `{type, day_index, date, prev_hash, entries}`, `identity` outside the seal, drops `format_version`/`key_version`); `onboarding_service._buildAndPersistGenesis` now generates the device identity secret, encrypts the seed under the per-user PDK salt, encrypts the identity secret under MK, and persists the **full sealed map** (incl. `date` + nested `identity`) in `data_enc`; `phpsec_format.dart` comment + `blockToMap` date fallback fixed. 54/54 GREEN; full suite `+2248 ~4`; `flutter analyze` 0 errors.
 
 ## Resolution
 
-_(to be filled when resolved)_
+Fixed (2026-12-14, option (c)). The genesis seal input and the stored `data_enc` now
+agree: `_buildAndPersistGenesis` persists the full canonical sealed map (including
+`date` and the nested `identity`), and the divergent `chain.dart buildGenesisBlock`
+constructor is now the single canonical source. `blockToMap` recovers `date` for
+legacy entries-only `data_enc` via the `createdAt` fallback. Backward-compat read
+paths (D9) preserved for legacy flat-identity ledgers.

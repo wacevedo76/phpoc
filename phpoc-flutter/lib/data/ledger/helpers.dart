@@ -257,3 +257,16 @@ String? secretToHex(String? secret) {
       .map((b) => b.toRadixString(16).padLeft(2, '0'))
       .join();
 }
+
+/// Inverse of [secretToHex]: decode a lowercase hex string back to the raw
+/// byte string (each byte becomes a code unit 0–255). Throws [FormatException]
+/// on a non-hex or odd-length input.
+String hexToSecret(String hex) {
+  if (hex.length.isOdd) {
+    throw FormatException('hex string must have even length', hex);
+  }
+  return String.fromCharCodes([
+    for (var i = 0; i < hex.length; i += 2)
+      int.parse(hex.substring(i, i + 2), radix: 16),
+  ]);
+}
