@@ -4,7 +4,7 @@
 > design flaws in the PHPOC system. This document guides planning for
 > elimination or mitigation of each issue.
 >
-> **Last updated:** 2026-12-10 (added SR-09, discovered during SR-01 remediation)
+> **Last updated:** 2026-12-15 (added SR-10 during SR-02 Phase 2; added SR-11 during SR-02 Phase 3)
 > **Sources:** `docs/spec/PHPSPEC.md` v0.3.0, `docs/design/DESIGN_GOALS.md`,
 > `docs/design/ARCHITECTURAL_DECISIONS.md`,
 > `docs/design/CROSS_PLATFORM_ARCHITECTURAL_DECISIONS.md`,
@@ -26,13 +26,13 @@
 
 ## Security & Compatibility Review Findings (2026-11-16)
 
-Confirmed by source-level review against the codebase (SR-01…SR-09). Each finding
+Confirmed by source-level review against the codebase (SR-01…SR-11). Each finding
 has its own lifecycle document in this directory:
 
 | ID | Severity | Title | Document |
 |----|----------|-------|----------|
 | SR-01 | 🔴 Critical | Auth-tag failure falls through to unauthenticated decryption | [`SR-01_AUTH_TAG_FALLTHROUGH.md`](SR-01_AUTH_TAG_FALLTHROUGH.md) |
-| SR-02 | 🟠 High | Per-field encryption collapses to a single boolean | [`SR-02_FIELD_ENCRYPTION_COLLAPSE.md`](SR-02_FIELD_ENCRYPTION_COLLAPSE.md) |
+| SR-02 | 🟡 Partially resolved | Per-field encryption collapses to a single boolean (Phase 4 complete; plaintext-at-rest + SR-11 open) | [`SR-02_FIELD_ENCRYPTION_COLLAPSE.md`](SR-02_FIELD_ENCRYPTION_COLLAPSE.md) |
 | SR-03 | 🟢 Fixed | Web persists the raw recovery seed in IndexedDB | [`SR-03_WEB_SEED_INDEXEDDB.md`](SR-03_WEB_SEED_INDEXEDDB.md) |
 | SR-04 | 🟢 Fixed | PDK salt derivation diverges across clients | [`SR-04_PDK_SALT_DIVERGENCE.md`](SR-04_PDK_SALT_DIVERGENCE.md) |
 | SR-05 | 🟠 High | Remote staging writes lack atomic compare-and-swap | [`SR-05_STAGING_CAS_MISSING.md`](SR-05_STAGING_CAS_MISSING.md) |
@@ -40,6 +40,8 @@ has its own lifecycle document in this directory:
 | SR-07 | 🟠 High (deployment-dependent) | Worker fails open when the API key is unset | [`SR-07_WORKER_FAIL_OPEN.md`](SR-07_WORKER_FAIL_OPEN.md) |
 | SR-08 | 🟢 Fixed | Genesis replacement rewires `prev_hash` without re-sealing | [`SR-08_GENESIS_REPLACEMENT_RESEAL.md`](SR-08_GENESIS_REPLACEMENT_RESEAL.md) |
 | SR-09 | 🟡 Medium | Legacy short-format decrypt key-disambiguation heuristic is non-deterministic (~4% wrong plaintext / flaky F1) | [`SR-09_LEGACY_SHORT_DECRYPT_HEURISTIC.md`](SR-09_LEGACY_SHORT_DECRYPT_HEURISTIC.md) |
+| SR-10 | 🟡 Medium | Flutter tag normalization diverges from Python (verbatim vs lowercase/strip/dedup/sort) → `tags_enc` + entry-hash parity gap | [`SR-10_FLUTTER_TAG_NORMALIZATION_DIVERGENCE.md`](SR-10_FLUTTER_TAG_NORMALIZATION_DIVERGENCE.md) |
+| SR-11 | 🟡 Medium | `encrypted_fields` scope key is Flutter-only (no Python/Web counterpart) → staging-hash + scope-loss divergence | [`SR-11_ENCRYPTED_FIELDS_WIRE_FORMAT_DIVERGENCE.md`](SR-11_ENCRYPTED_FIELDS_WIRE_FORMAT_DIVERGENCE.md) |
 
 **Recommended attack order:** SR-01 → SR-04 → SR-06 → SR-03 → SR-05 → SR-07 → SR-02 → SR-08.
 

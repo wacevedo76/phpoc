@@ -101,6 +101,7 @@ Map<String, dynamic> _makeEntry({
   int duration = 3600000,
   int? endEpoch,
   bool hasEncryptedFields = false,
+  List<String>? encryptedFields,
   String? comment,
   List<String>? tags,
 }) {
@@ -110,6 +111,8 @@ Map<String, dynamic> _makeEntry({
     'duration': duration,
     'end_epoch': endEpoch,
     'has_encrypted_fields': hasEncryptedFields,
+    if (encryptedFields != null)
+      'encrypted_fields': List<String>.from(encryptedFields)..sort(),
     'comment': comment ?? '',
     'tags': tags ?? <String>[],
     'metadata': <String, dynamic>{},
@@ -315,6 +318,7 @@ void main() {
             title: 'Secret Task',
             duration: 1000,
             hasEncryptedFields: true,
+            encryptedFields: ['title', 'tags', 'comment'],
             comment: 'secret comment',
             tags: ['work', 'urgent']),
       ]);
@@ -334,7 +338,10 @@ void main() {
       _initEngine(engine);
       engine.commit([
         _makeEntry(
-            title: 'Secret', duration: 1000, hasEncryptedFields: true),
+            title: 'Secret',
+            duration: 1000,
+            hasEncryptedFields: true,
+            encryptedFields: ['title']),
       ]);
 
       final blocks = engine.chain.readAll();
@@ -356,6 +363,7 @@ void main() {
           'start_epoch': 1700000000000,
           'duration': 1000,
           'has_encrypted_fields': true,
+          'encrypted_fields': <String>['title', 'tags'],
           'tags': <String>[],
           'comment': '',
           'metadata': <String, dynamic>{},
@@ -378,7 +386,10 @@ void main() {
       _initEngine(engine);
       engine.commit([
         _makeEntry(
-            title: 'Sparse', duration: 0, hasEncryptedFields: true),
+            title: 'Sparse',
+            duration: 0,
+            hasEncryptedFields: true,
+            encryptedFields: ['comment', 'duration']),
       ]);
 
       final blocks = engine.chain.readAll();
@@ -441,7 +452,10 @@ void main() {
       _initEngine(engine);
       engine.commit([
         _makeEntry(
-            title: 'Encrypt Me', duration: 1000, hasEncryptedFields: true),
+            title: 'Encrypt Me',
+            duration: 1000,
+            hasEncryptedFields: true,
+            encryptedFields: ['title']),
       ]);
 
       final blocks = engine.chain.readAll();
@@ -462,6 +476,7 @@ void main() {
             title: 'Tagged',
             duration: 1000,
             hasEncryptedFields: true,
+            encryptedFields: ['tags'],
             tags: ['work', 'urgent']),
       ]);
 
@@ -483,6 +498,7 @@ void main() {
             title: 'With Comment',
             duration: 1000,
             hasEncryptedFields: true,
+            encryptedFields: ['comment'],
             comment: 'A secret note'),
       ]);
 
@@ -501,7 +517,10 @@ void main() {
       // Entry with non-zero duration + encrypted fields
       engine.commit([
         _makeEntry(
-            title: 'Timed', duration: 5000, hasEncryptedFields: true),
+            title: 'Timed',
+            duration: 5000,
+            hasEncryptedFields: true,
+            encryptedFields: ['duration']),
       ]);
 
       final blocks = engine.chain.readAll();
@@ -520,6 +539,7 @@ void main() {
             title: 'Removed',
             duration: 1000,
             hasEncryptedFields: true,
+            encryptedFields: ['title', 'tags', 'comment', 'duration'],
             comment: 'gone',
             tags: ['x']),
       ]);
@@ -544,7 +564,8 @@ void main() {
         _makeEntry(
             title: 'Hidden Title',
             duration: 5000,
-            hasEncryptedFields: true),
+            hasEncryptedFields: true,
+            encryptedFields: ['title']),
       ]);
 
       // Query the index — should not find the encrypted title
@@ -689,6 +710,7 @@ void main() {
             title: 'Secret Revert',
             duration: 1000,
             hasEncryptedFields: true,
+            encryptedFields: ['title', 'comment'],
             comment: 'revert me'),
       ]);
       engine.revert(1);

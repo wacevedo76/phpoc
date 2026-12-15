@@ -136,7 +136,7 @@ class SyncService {
       encryptFields: encryptFields,
     );
 
-    await stagingStore.putRow({
+    final row = <String, dynamic>{
       'activity_id': activityId,
       'activity_status': isOneOff ? 'ended' : 'active',
       'activity': json.encode(activityData),
@@ -149,8 +149,9 @@ class SyncService {
       'tags': tags ?? [],
       'pauses': [],
       'one_off': isOneOff,
-      'has_encrypted_fields': encryptFields.isNotEmpty,
-    });
+    };
+    _applyEncryptionScope(row, encryptFields);
+    await stagingStore.putRow(row);
 
     await _afterMutation();
     return activityId;
@@ -271,11 +272,10 @@ class SyncService {
         activityData[key] = fields[key];
       }
 
-      // Update has_encrypted_fields based on encryptFields (non-empty = true)
-      if (encryptFields.isNotEmpty) {
-        activityData['has_encrypted_fields'] = true;
-        resolved['has_encrypted_fields'] = true;
-      }
+      // Full replacement of the per-field scope (SR-02): non-empty sets it,
+      // empty clears it (matches the UI's "encryptFields = current toggles").
+      _applyEncryptionScope(activityData, encryptFields);
+      _applyEncryptionScope(resolved, encryptFields);
 
       resolved['activity'] = json.encode(activityData);
       // Also update top-level fields for LedgerEngine.commit
@@ -1097,10 +1097,27 @@ class SyncService {
       'end_device_uuid': '',
     };
     if (comment != null) data['comment'] = comment;
-    if (encryptFields.isNotEmpty) {
-      data['has_encrypted_fields'] = true;
-    }
+    _applyEncryptionScope(data, encryptFields);
     return data;
+  }
+
+  /// Sort the selected per-field encryption set into a deterministic list
+  /// (SR-02 D2).
+  List<String> _sortedEncryptedFields(Set<String> encryptFields) =>
+      encryptFields.toList()..sort();
+
+  /// Write (or clear) the per-field encryption scope into [map] (SR-02).
+  ///
+  /// Non-empty [encryptFields] records the sorted scope alongside the
+  /// backward-compat `has_encrypted_fields` boolean; empty clears both keys.
+  void _applyEncryptionScope(Map<String, dynamic> map, Set<String> encryptFields) {
+    if (encryptFields.isNotEmpty) {
+      map['has_encrypted_fields'] = true;
+      map['encrypted_fields'] = _sortedEncryptedFields(encryptFields);
+    } else {
+      map.remove('has_encrypted_fields');
+      map.remove('encrypted_fields');
+    }
   }
 
   /// Safely decode the activity JSON blob from a staging row.

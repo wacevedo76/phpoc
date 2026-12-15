@@ -1,6 +1,6 @@
 # PHPOC Backlog — Active Issue Queue
 
-> **Last updated:** 2026-11-30
+> **Last updated:** 2026-12-15
 > **Sources:** `docs/design/flaws/ISSUES_TO_ADDRESS.md` (17 I-issues + 8 SR findings),
 > `docs/design/flaws/PHPSPEC-Design_Flaws.md` (13 flaws + 4 observations).
 > This document is the single active queue; `ISSUES_TO_ADDRESS.md` remains the detailed index + lifecycle home for the SR findings.
@@ -20,7 +20,7 @@ Confirmed by source-level review against the codebase (external LLM review, inde
 | ID | Sev | Finding | Effort | Blocked by |
 |----|-----|---------|--------|------------|
 | SR-01 | ✅ Fixed | Auth-tag failure falls through to unauthenticated decryption (all three `decrypt()` impls) | Low–Med | — |
-| SR-02 | 🟠 High | Per-field encryption collapses to a single boolean (Flutter); selected fields stay plaintext in staging until commit | Med | — |
+| SR-02 | 🟡 Partially fixed | Per-field encryption collapses to a single boolean (Flutter); selected fields stay plaintext in staging until commit | Med | — (4-phase TDD done; plaintext-at-rest → I-03 + scope → SR-11 open) |
 | SR-03 | 🟠 High | Web persists raw recovery seed in IndexedDB (`phpoc_seed`) + debug `console.log` | Med | — (was SR-04, now fixed) |
 | SR-04 | ✅ Fixed | PDK salt diverges (Python per-user vs Web/Flutter fixed `"session-salt"`); Web/Python/docs + Flutter crypto primitive AND Flutter auth/rekey/vault wiring (Group D) converged on the per-user salt | Med | — |
 | SR-05 | 🟠 High | Remote staging writes lack atomic CAS (`If-Match` not honored/absent from CORS) | Med | — |
@@ -31,7 +31,32 @@ Confirmed by source-level review against the codebase (external LLM review, inde
 
 **Recommended attack order:** SR-01 → SR-04 → SR-06 → SR-03 → SR-05 → SR-07 → SR-02 → SR-08.
 
-**Next action:** SR-01 ✅ fixed (2026-12-10). SR-04 🟡 core fixed (2026-12-10: Web/Python/docs + Flutter crypto primitive). **SR-06 + SR-08 ✅ FIXED (2026-12-14, 4-phase TDD):** `docs/planning/SR06_SR08_GENESIS_PARITY_PHASE1.md` (54 assertions) + `phpoc-flutter/test/services/sr06_sr08_genesis_parity_test.dart` GREEN `+54`; canonical nested-`identity` genesis + `date`-sealed + SR-08 rewrite removed; full suite `+2248 ~4`. **Next: SR-04 Group D wiring** (Flutter `auth_service`/`onboarding_service`/`rekey_service` runtime per-user-salt PDK) — now unblocked by the persisted genesis `identity_pub_key` seam. Then SR-03 (Web raw seed in IndexedDB), SR-07 (Worker fail-open), SR-05 (atomic CAS), SR-02. SR-09 (🟡, filed 2026-12-10) queued independently — low priority.
+**Next action:** SR-01 ✅ fixed (2026-12-10). SR-04 ✅ fixed (2026-12-14). SR-06 + SR-08 ✅ FIXED (2026-12-14, 4-phase TDD). SR-03 ✅ fixed (2026-12-15). **SR-02 🟡 partially fixed (2026-12-15, 4-phase TDD complete — Phase 4 REFACTOR done):** per-field scope honored end-to-end in Flutter; remaining = plaintext-at-rest (overlaps I-03) + SR-11 cross-client scope. **Next: SR-07 (Worker fail-open), SR-05 (atomic CAS), SR-11 (cross-client scope decision), SR-09 (🟡 low priority).**
+
+---
+
+## 🎯 Ordered pair: Ledger state-check on login/unlock → Legacy code removal
+
+**User directive (2026-12-15):** ship the **cross-client ledger state-check on login/unlock** feature first, then — **immediately after it** — remove all legacy-format support. The state-check feature is the **unblocking prerequisite**: once the remote ledger is always checked + reconciled on login/unlock, the local chain is guaranteed in-sync with remote, so a one-time current-format migration + legacy read-path removal becomes safe (anything lost can be re-pulled from remote). Single-user app — no migration window needed for staged/committed data.
+
+### 1. Cross-client ledger state-check on login/unlock (unblocks #2)
+
+**Plan:** `docs/planning/CROSS_CLIENT_LEDGER_STATE_CHECK_PLAN.md` (🔍 investigation done; 5 open questions)
+**Status:** 🔜 Active — findings only, no code yet. Pick up from `SESSION_HANDOFF.md` §"ACTIVE INVESTIGATION".
+
+**What:** a unified, side-effect-free `checkLedgerState()` primitive (hash-index based) wired as a pre-flight on app launch / unlock / ownership-handoff (Web + Flutter) and as a `ph status`/sync-time check (CLI). Detects `none / linear_remote / linear_local / divergent / genesis_mismatch`, warns on divergence, and reconciles in the background (pull newer remote / push newer local). Closes the gap: Flutter's length-only freshness + Web's length-gated handoff both miss same-length divergence. Mechanism already exists (`compare_hash_indexes` / `ledger/hash_index.json`); only the uniform wiring is missing.
+
+**Open questions (answer before Phase 1 blueprint):** (1) shared primitive vs per-client wiring; (2) when it runs; (3) divergence = warn-and-defer vs merge-offer; (4) auto-push vs confirm; (5) "remote exists" = block files vs transport+key configured.
+
+### 2. Remove all legacy-format support (immediately after #1)
+
+**Status:** 🔜 Queued — blocked by #1. No blueprint yet.
+
+**What:** delete the legacy/backward-compat code paths so the codebase supports only the current format. Read-side: `crypto_service.dart` decrypt Path 2/3 (raw `mk[:16]`, short no-tag), `helpers.dart` hash-format fallbacks (indent2/strip/no-space), `phpsec_format.dart` legacy `data_enc`, `store_adapters.dart` legacy bugs, `merge.dart`/`index_manager.dart` plaintext fallbacks, `pdk_helpers.dart` fixed-salt fallback. Write-side: the SR-02 `has_encrypted_fields` collapse branch in `engine.dart` `_prepareEntries` (do **not** add a new legacy default — SR-02 D3 should resolve to "missing scope ⇒ plaintext").
+
+**Prerequisite (why blocked):** the state-check feature (#1) must first guarantee the local chain is always in-sync with remote so a one-time migrate-to-current-format pass is safe. The legacy branches are **not containerized** (inline fallbacks across ~10 files; no `compat/` module or format-version gate in Flutter — only the Python `compat/v0_3_0.py` shim), so removal also needs a **format-version gate** introduced first to keep the deletion surgical.
+
+**Unblock criteria:** (1) #1 shipped; (2) user's real chain confirmed free of legacy-format blocks (or migrated once); (3) a format-version gate in place so legacy branches can be deleted, not edited.
 
 ---
 

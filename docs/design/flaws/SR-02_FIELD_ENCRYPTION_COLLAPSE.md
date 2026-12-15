@@ -1,6 +1,6 @@
 # SR-02 — Per-Field Encryption Collapses to a Single Boolean
 
-> **Status:** 🟠 OPEN (unresolved)
+> **Status:** 🟡 PARTIALLY RESOLVED (Phase 4 REFACTOR complete; plaintext-at-rest + SR-11 open)
 > **Severity:** 🟠 High
 > **Category:** `privacy` · `field-encryption`
 > **Confirmed:** 2026-11-16 (source-level review against codebase)
@@ -54,8 +54,20 @@ Medium — touches the capture DTO, staging store schema, sync transport, and
 
 ## Exploration log
 
-_(to be filled during remediation)_
+- **Phase 1 (blueprint):** `docs/planning/flutter/SR02_PER_FIELD_ENCRYPTION_PHASE1.md` — locked D1–D6 (opt-in set `{title,tags,comment,duration}`; scope as sorted `encrypted_fields` `List<String>` alongside `has_encrypted_fields`; legacy `has_encrypted_fields==true` with no scope → `{title,tags,comment}` NO duration; duration opt-in only; structural fields never in scope).
+- **Phase 2 (RED):** 45 tests across `phpoc-flutter/test/data/ledger/sr02_per_field_encryption_test.dart` (C1–C11, D1–D6, E1–E7, F5–F6) + `phpoc-flutter/test/data/sync/sr02_per_field_encryption_test.dart` (A1–A9, B1–B3, B5–B7, F1–F4); `engine_test.dart` legacy tests migrated to explicit `encrypted_fields`. 16 RED / 29 green.
+- **Phase 3 (GREEN):** implemented — `sync_service.dart` `_buildActivityData`/`capture`/`modify` persist the sorted scope; `engine.dart` `_normalizeEntries` extracts it and `_prepareEntries` encrypts only selected fields (strips `encrypted_fields` as staging-only); `staging_hash.dart` `dtoToCanonicalRow` carries the scope. All 45 GREEN; full suite `+2361 ~4`.
+- **Phase 4 (REFACTOR):** extracted `_applyEncryptionScope`/`_sortedEncryptedFields` (sync_service.dart, dedups 4 inline `encryptFields.toList()..sort()` + the set/remove block in `modify`), `_resolveEncryptionScope` (engine.dart, the D3 legacy-default logic), and `_sortedScope` (staging_hash.dart). All 45 GREEN; full suite `+2361 ~4`; `flutter analyze` 0 issues.
+- **Tag normalization:** excluded from SR-02 by decision → filed as `SR-10_FLUTTER_TAG_NORMALIZATION_DIVERGENCE.md`.
+- **Wire-format divergence:** the `encrypted_fields` key has no Python/Web counterpart → filed as `SR-11_ENCRYPTED_FIELDS_WIRE_FORMAT_DIVERGENCE.md`.
 
 ## Resolution
 
-_(to be filled when resolved)_
+**Partially resolved (4-phase TDD complete, 2026-12-15).** Per-field selection is now
+honored end-to-end in Flutter. Remaining:
+- The **plaintext-at-rest** gap (selected fields remain plaintext in local
+  staging until commit) is unchanged and overlaps I-03 (staging on-disk
+  encryption).
+- Cross-client scope representation (SR-11) is an open decision.
+
+_(final closure when SR-11 + the plaintext-at-rest gap are settled)_

@@ -95,6 +95,7 @@ None — planning docs are tracking artifacts, not tested.
 
 ### Flutter
 - `flutter/` — Flutter mobile app plans (no AGENTS.md yet)
+  - `flutter/SR02_PER_FIELD_ENCRYPTION_PHASE1.md` — **SR-02 Flutter per-field encryption, Phase 1 blueprint (46 assertions, groups A–F):** preserve the per-field `Set<String>` through capture→staging→commit (persist `encrypted_fields` alongside `has_encrypted_fields`) and make `_prepareEntries` encrypt only selected opt-in fields (`title`/`tags`/`comment`/`duration`; structural `*Time_enc`/`pauses_enc`/`metadata_enc` stay always-encrypted). Decrypt path already per-field; legacy no-scope rows default to `{title,tags,comment}`. `content_hash` plaintext-bound (invariant), entry `hash` ciphertext-bound. 🔜 Phase 1.
   - `flutter/INITIAL_PLAN.md` — 8-phase development plan
   - `flutter/MODELS_PHASE1.md` — Phase 1 test exploration for domain models (93 assertions, 9 groups) ✅
   - `flutter/CRYPTO_FFI_PHASE1.md` — Phase 1 test exploration for crypto FFI bridge (74 assertions, 11 groups) ✅

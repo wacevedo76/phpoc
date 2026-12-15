@@ -362,7 +362,7 @@ class LedgerEngine {
 
       // Only fill in fields that are missing at the row level
       final result = Map<String, dynamic>.from(entry);
-      for (final field in ['title', 'duration', 'tags', 'pauses', 'comment', 'has_encrypted_fields']) {
+      for (final field in ['title', 'duration', 'tags', 'pauses', 'comment', 'has_encrypted_fields', 'encrypted_fields']) {
         if (!result.containsKey(field) && activity.containsKey(field)) {
           result[field] = activity[field];
         }
@@ -423,11 +423,15 @@ class LedgerEngine {
       // Compute end_epoch if missing
       final actualEnd = endEpoch ?? (startEpoch + duration);
 
+      // Capture the explicit per-field scope before stripping it (SR-02).
+      final encryptedFields = data['encrypted_fields'];
+
       // Strip staging-only fields
       data.remove('is_active');
       data.remove('entry_id');
       data.remove('device_uuid');
       data.remove('hash');
+      data.remove('encrypted_fields');
 
       // Encrypt standard fields
       data['startTime_enc'] = crypto.encryptWithCachedKey(startEpoch.toString());
@@ -445,31 +449,30 @@ class LedgerEngine {
       data.remove('metadata');
       data.remove('pauses');
 
-      // Per-field encryption
+      // Per-field encryption (SR-02): encrypt only the selected fields.
       final hasEncryptedFields = data['has_encrypted_fields'] as bool? ?? false;
-      if (hasEncryptedFields) {
-        // Always encrypt title
+      final scope = _resolveEncryptionScope(encryptedFields, hasEncryptedFields);
+
+      if (scope.contains('title')) {
         final title = data['title'] as String? ?? '';
         data['title_enc'] = crypto.encryptWithCachedKey(title);
         data.remove('title');
-
-        // Always encrypt tags (as sorted JSON array)
+      }
+      if (scope.contains('tags')) {
         final tags = data['tags'] as List<dynamic>? ?? <String>[];
         data['tags_enc'] = crypto.encryptWithCachedKey(jsonEncode(tags));
         data.remove('tags');
-
-        // Comment: only encrypt if non-empty
+      }
+      if (scope.contains('comment')) {
         final comment = data['comment'] as String?;
         if (comment != null && comment.isNotEmpty) {
           data['comment_enc'] = crypto.encryptWithCachedKey(comment);
           data.remove('comment');
         }
-
-        // Duration: only encrypt if non-zero
-        if (duration > 0) {
-          data['duration_enc'] = crypto.encryptWithCachedKey(duration.toString());
-          data.remove('duration');
-        }
+      }
+      if (scope.contains('duration') && duration > 0) {
+        data['duration_enc'] = crypto.encryptWithCachedKey(duration.toString());
+        data.remove('duration');
       }
 
       // Compute content hash
@@ -483,6 +486,19 @@ class LedgerEngine {
         'data': data,
       };
     }).toList();
+  }
+
+  /// Resolve the per-field encryption scope (SR-02).
+  ///
+  /// Explicit `encrypted_fields` list wins when present; otherwise a legacy
+  /// `has_encrypted_fields == true` defaults to `{title, tags, comment}`
+  /// (D3 — `duration` is NOT in the legacy default, D4 opt-in only).
+  Set<String> _resolveEncryptionScope(dynamic encryptedFields, bool hasEncryptedFields) {
+    if (encryptedFields is List) {
+      return encryptedFields.whereType<String>().toSet();
+    }
+    if (hasEncryptedFields) return {'title', 'tags', 'comment'};
+    return <String>{};
   }
 
   /// Decrypt standard encrypted fields for staging (plain: prefix).
