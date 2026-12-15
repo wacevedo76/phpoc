@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../../core/crypto/crypto_service.dart';
+import '../../core/crypto/pdk_helpers.dart';
 import '../../core/models/block.dart';
 import '../../core/utils/json_utils.dart';
 import '../../data/commonplace/commonplace_service.dart';
@@ -135,10 +136,20 @@ class RekeyService {
     await auth.exportSeed(oldPassphrase);
 
     final newMK = crypto.deriveMasterKey(newSeed);
-    final newPdk = crypto.derivePdk(
-      effectiveNewPassphrase,
-      CryptoService.pdkIterations,
-    );
+    // Re-key the seed envelope under the per-user salt when the genesis carries
+    // an identity pub key, else the legacy fixed "session-salt" (SR-04 D7).
+    final identityPubKey = await _readIdentityPubKey();
+    final newPdk =
+        preferredPdk(
+              crypto,
+              effectiveNewPassphrase,
+              CryptoService.pdkIterations,
+              identityPubKey,
+            ) ??
+        crypto.derivePdk(
+          effectiveNewPassphrase,
+          CryptoService.pdkIterations,
+        );
 
     // R2/B1: snapshot a recovery backup under the OLD key set before any write.
     final backupPath = await preflightSnapshotAndWrite();
@@ -751,6 +762,17 @@ class RekeyService {
       }
     }
     return null;
+  }
+
+  /// Read the key-independent `identity_pub_key` from the persisted genesis
+  /// block's `identity.identity_pub_key` (SR-04 per-user-salt source).
+  ///
+  /// Returns null for legacy flat genesis (no nested identity) or when the
+  /// genesis is absent/unparseable.
+  Future<String?> _readIdentityPubKey() async {
+    final blocks = await db.blockDao.getBlocksByType(BlockType.genesis);
+    if (blocks.isEmpty) return null;
+    return identityPubKeyFromGenesisDataEnc(blocks.first.dataEnc);
   }
 
   /// Persist [snapshot] to a temp recovery file, returning its path.

@@ -218,9 +218,15 @@ void main() {
               'dropped by the Flutter storage-format re-key path)');
       final rec = (identity as Map)['recovery_seed_enc'] as String?;
       expect(rec, isNotNull, reason: 'identity.recovery_seed_enc must be present on the wire');
-      final newPdk = c.derivePdk(newPassphrase, CryptoService.pdkIterations);
+      // SR-04: re-key encrypts identity.recovery_seed_enc under the NEW
+      // per-user-salt PDK (derived from the preserved identity_pub_key), not
+      // the legacy fixed session-salt.
+      final pubKey = identity['identity_pub_key'] as String?;
+      final salt = c.derivePdkSalt(pubKey!);
+      final newPdk =
+          c.derivePdkWithSalt(newPassphrase, salt, CryptoService.pdkIterations);
       expect(c.decrypt(rec!, newPdk), altSeedB64,
-          reason: 'identity.recovery_seed_enc must decrypt under the NEW PDK');
+          reason: 'identity.recovery_seed_enc must decrypt under the NEW per-user PDK');
     });
 
     test('B4: every _enc field re-encrypted under NEW MK; content_hash invariant', () {

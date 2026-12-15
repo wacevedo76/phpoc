@@ -1,6 +1,6 @@
 # SR-04 — PDK Salt Derivation Diverges Across Clients
 
-> **Status:** 🟡 PARTIALLY RESOLVED (2026-12-10, 4-phase TDD: `docs/planning/SR04_PDK_SALT_DIVERGENCE_PHASE1.md`) — Web/Python/docs + Flutter crypto primitive fixed; Flutter auth/rekey wiring deferred (see Resolution)
+> **Status:** 🟢 FIXED (2026-12-14, 4-phase TDD: `docs/planning/SR04_PDK_SALT_DIVERGENCE_PHASE1.md` + `docs/planning/flutter/SR04_GROUP_D_WIRING_PHASE1.md`) — Web/Python/docs + Flutter crypto primitive **and** Flutter auth/rekey/vault runtime wiring all converged on the per-user salt (see Resolution)
 > **Severity:** 🟠 High
 > **Category:** `cross-client` · `key-derivation`
 > **Confirmed:** 2026-11-16 (source-level review against codebase)
@@ -47,9 +47,11 @@ itself on this point.
   a per-user-salt path in Flutter (`derivePdkSalt`/`derivePdkWithSalt` crypto primitive).
 - ✅ Fix the PHPSPEC §2.1 diagram and remove the contradictory "do not break"
   invariant from `phpoc-flutter/AGENTS.md`.
-- 🟡 Flutter auth/rekey wiring (Group D): `auth_service`/`onboarding_service`/
-  `rekey_service` still derive the PDK with the fixed `"session-salt"` at runtime —
-  deferred pending the genesis `identity_pub_key` persistence seam (overlaps SR-06).
+- ✅ Flutter auth/rekey/vault wiring (Group D): `auth_service`/`onboarding_service`/
+  `rekey_service` now derive the PDK from the persisted genesis `identity_pub_key`
+  (per-user salt first, fixed `"session-salt"` fallback) via shared
+  `lib/core/crypto/pdk_helpers.dart` (`identityPubKeyFromGenesisMap`/
+  `identityPubKeyFromGenesisDataEnc`/`candidatePdks`/`preferredPdk`).
 
 ## Estimated effort
 
@@ -76,10 +78,8 @@ Remediated via 4-phase TDD (2026-12-10):
 
 ## Resolution
 
-Partially resolved. The PDK salt contract now converges on the per-user salt:
+Resolved. The PDK salt contract now converges on the per-user salt on all three clients:
 
 - **Web** — full runtime wiring (genesis build, re-auth, export, re-key) derives the per-user salt from `identity_pub_key`, with legacy fixed-salt fallback for pre-migration ledgers.
 - **Python** — already correct (per-user salt + fixed-salt fallback); added fail-fast 64-char-hex validation.
-- **Flutter** — `CryptoService.derivePdkSalt`/`derivePdkWithSalt` primitives added and golden-verified, but `auth_service`/`onboarding_service`/`rekey_service` still call `derivePdk` (fixed salt) at runtime. Group D wiring is deferred until the genesis `identity_pub_key` persistence seam is resolved (overlaps SR-06).
-
-Remaining: Flutter Group D wiring (see `docs/planning/SR04_PDK_SALT_DIVERGENCE_PHASE1.md` Group D).
+- **Flutter** — `CryptoService.derivePdkSalt`/`derivePdkWithSalt` primitives added and golden-verified, **and** the runtime wiring (Group D, 2026-12-14) now converges `auth_service`/`onboarding_service`/`rekey_service` on the per-user salt via `lib/core/crypto/pdk_helpers.dart` (mirror of Web `pdk.js`), reading the pub key from the persisted genesis `identity.identity_pub_key` and falling back to the fixed `"session-salt"` for legacy ledgers (D8). 32/32 Group D wiring tests GREEN (30 blueprint + 2 refactor), full Flutter suite `+2316 ~4`, `flutter analyze` 0 errors.

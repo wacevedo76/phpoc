@@ -837,10 +837,15 @@ void main() {
       final vaultSeed = await f.db.getSeedVault();
       expect(vaultSeed, isNotNull,
           reason: 'seed vault must remain populated (separate from genesis)');
-      final pdk = f.crypto.derivePdk(
-          validPassphrase, CryptoService.pdkIterations);
+      // SR-04: the vault is now encrypted under the per-user salt too, so the
+      // vault and genesis agree on the salt.
+      final pubKey = f.identity?['identity_pub_key'] as String?;
+      final salt = f.crypto.derivePdkSalt(pubKey!);
+      final pdk = f.crypto.derivePdkWithSalt(
+          validPassphrase, salt, CryptoService.pdkIterations);
       expect(f.crypto.decrypt(vaultSeed!, pdk), f.seed,
-          reason: 'seed vault must stay decryptable (no re-encrypt)');
+          reason: 'seed vault must stay decryptable under the per-user PDK '
+              '(no re-encrypt)');
     });
 
     test('E7: identity verification falls back to MK when no fallback present',

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../../core/crypto/crypto_service.dart';
+import '../../core/crypto/pdk_helpers.dart';
 import '../../core/models/block.dart';
 import '../../core/models/pull_result.dart';
 import '../../core/utils/decrypt_helpers.dart';
@@ -460,6 +461,17 @@ class OnboardingService with DecryptHelpers {
     return blocks.isNotEmpty;
   }
 
+  /// Read the key-independent `identity_pub_key` from the persisted genesis
+  /// block's `identity.identity_pub_key` (SR-04 per-user-salt source).
+  ///
+  /// Returns null for legacy flat genesis (no nested identity) or when the
+  /// genesis is absent/unparseable.
+  Future<String?> _readGenesisIdentityPubKey() async {
+    final blocks = await db.blockDao.getBlocksByType(BlockType.genesis);
+    if (blocks.isEmpty) return null;
+    return identityPubKeyFromGenesisDataEnc(blocks.first.dataEnc);
+  }
+
   // ── File import helpers ────────────────────────────────────
 
   /// Import a v2 export (format_version: "2").
@@ -894,19 +906,38 @@ class OnboardingService with DecryptHelpers {
     String seedB64, {
     bool keepExistingGenesis = false,
   }) async {
-    // Store seed in vault (always — primary seed storage)
-    await _storeSeedInVault(passphrase, seedB64);
+    // Determine the identity_pub_key FIRST (key-independent, the single source
+    // of truth for the per-user PDK salt). A preserved canonical/R2 genesis
+    // yields its own pub key; a fresh create/import mints the identity secret
+    // + pub key ONCE and reuses it for BOTH the vault and the genesis so the
+    // two agree on the salt (SR-04 K).
+    final preserveGenesis = keepExistingGenesis && await _hasGenesisBlock();
+    final String? identityPubKey;
+    String? identitySecretHex;
+    if (preserveGenesis) {
+      identityPubKey = await _readGenesisIdentityPubKey();
+    } else {
+      identitySecretHex = crypto.generateIdentitySecret();
+      identityPubKey = crypto.identityPubKey(identitySecretHex);
+    }
+
+    // Store seed in vault (always — primary seed storage), encrypted under the
+    // per-user salt when a pub key is available (fixed "session-salt" fallback).
+    await _storeSeedInVault(passphrase, seedB64, identityPubKey);
 
     // Keep an existing canonical/R2 genesis when one is present AND the
     // keepExistingGenesis path is taken (D9); only cache MK to support
     // downstream decryption — never rebuild/replace the genesis. Otherwise
     // (local creation, or empty pull/import with no genesis) build a
     // Flutter-format genesis so a D8 recoverable root always exists.
-    final preserveGenesis = keepExistingGenesis && await _hasGenesisBlock();
     if (preserveGenesis) {
       crypto.setMasterKey(crypto.deriveMasterKey(seedB64));
     } else {
-      await _buildAndPersistGenesis(passphrase, seedB64);
+      await _buildAndPersistGenesis(
+        passphrase,
+        seedB64,
+        identitySecretHex: identitySecretHex,
+      );
     }
 
     // Create device identity (UUIDv4)
@@ -919,11 +950,23 @@ class OnboardingService with DecryptHelpers {
 
   /// Store the PDK-encrypted recovery seed in the _phpoc_meta vault.
   ///
-  /// Encrypts [seedB64] with a PDK derived from [passphrase] and stores
-  /// the ciphertext via [AppDatabase.setSeedVault]. This separates seed
+  /// Encrypts [seedB64] with the preferred PDK (per-user salt when
+  /// [identityPubKey] is present, else the legacy fixed "session-salt") and
+  /// stores the ciphertext via [AppDatabase.setSeedVault]. This separates seed
   /// storage from the genesis block so the chain remains immutable.
-  Future<void> _storeSeedInVault(String passphrase, String seedB64) async {
-    final pdk = crypto.derivePdk(passphrase, CryptoService.pdkIterations);
+  Future<void> _storeSeedInVault(
+    String passphrase,
+    String seedB64,
+    String? identityPubKey,
+  ) async {
+    final pdk =
+        preferredPdk(
+              crypto,
+              passphrase,
+              CryptoService.pdkIterations,
+              identityPubKey,
+            ) ??
+        crypto.derivePdk(passphrase, CryptoService.pdkIterations);
     final encryptedSeed = crypto.encrypt(seedB64, pdk);
     await db.setSeedVault(encryptedSeed);
   }
@@ -942,15 +985,18 @@ class OnboardingService with DecryptHelpers {
   /// corrupted by a replacement.
   Future<void> _buildAndPersistGenesis(
     String passphrase,
-    String seedB64,
-  ) async {
+    String seedB64, {
+    String? identitySecretHex,
+  }) async {
     // Derive MK and cache it (D1: MK cached before downstream decryption).
     final mk = crypto.deriveMasterKey(seedB64);
     crypto.setMasterKey(mk);
 
     // Generate the device-scoped identity secret (32 random bytes as a 64-char
     // hex string) and derive its public key (raw-bytes SHA-256, PHPSPEC §2.7.1).
-    final identitySecretHex = crypto.generateIdentitySecret();
+    // Reuse a caller-provided secret (from `_postImportSetup`) when present so
+    // the vault and genesis salt agree (SR-04 K).
+    identitySecretHex ??= crypto.generateIdentitySecret();
     final identityPubKey = crypto.identityPubKey(identitySecretHex);
 
     // Encrypt the recovery seed under the PER-USER PDK salt (SR-04), not the

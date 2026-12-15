@@ -21,8 +21,8 @@ Confirmed by source-level review against the codebase (external LLM review, inde
 |----|-----|---------|--------|------------|
 | SR-01 | ✅ Fixed | Auth-tag failure falls through to unauthenticated decryption (all three `decrypt()` impls) | Low–Med | — |
 | SR-02 | 🟠 High | Per-field encryption collapses to a single boolean (Flutter); selected fields stay plaintext in staging until commit | Med | — |
-| SR-03 | 🟠 High | Web persists raw recovery seed in IndexedDB (`phpoc_seed`) + debug `console.log` | Med | SR-04 |
-| SR-04 | 🟡 Partially fixed | PDK salt diverges (Python per-user vs Web/Flutter fixed `"session-salt"`); Web/Python/docs + Flutter crypto primitive fixed, Flutter auth/rekey wiring pending | Med | — |
+| SR-03 | 🟠 High | Web persists raw recovery seed in IndexedDB (`phpoc_seed`) + debug `console.log` | Med | — (was SR-04, now fixed) |
+| SR-04 | ✅ Fixed | PDK salt diverges (Python per-user vs Web/Flutter fixed `"session-salt"`); Web/Python/docs + Flutter crypto primitive AND Flutter auth/rekey/vault wiring (Group D) converged on the per-user salt | Med | — |
 | SR-05 | 🟠 High | Remote staging writes lack atomic CAS (`If-Match` not honored/absent from CORS) | Med | — |
 | SR-06 | 🟢 Fixed | Flutter genesis seal vs stored `data_enc` mismatch (seals `date`, stores `{seed}`) + two divergent genesis constructors | Med | — | ✅ 4-phase TDD complete (2026-12-14, handled with SR-08) |
 | SR-07 | 🟠 High (deploy) | Worker fails open when `PHPOC_API_KEY` unset | Low | — |

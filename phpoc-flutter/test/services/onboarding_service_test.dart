@@ -1715,6 +1715,32 @@ void main() {
       return rows.isNotEmpty ? rows.first.read<String>('value') : null;
     }
 
+    /// Read the genesis `identity.identity_pub_key` (per-user-salt source).
+    Future<String?> _readGenesisIdentityPubKey(AppDatabase db) async {
+      final blocks = await db.blockDao.getBlocksByType(BlockType.genesis);
+      if (blocks.isEmpty) return null;
+      try {
+        final decoded = utf8.decode(base64.decode(blocks.first.dataEnc));
+        final map = json.decode(decoded) as Map<String, dynamic>;
+        final identity = map['identity'];
+        if (identity is Map) return identity['identity_pub_key'] as String?;
+        return map['identity_pub_key'] as String?;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    /// Derive the per-user PDK for [passphrase] from the genesis pub key.
+    Future<String> _perUserPdk(
+      CryptoService crypto,
+      AppDatabase db,
+      String passphrase,
+    ) async {
+      final pubKey = await _readGenesisIdentityPubKey(db);
+      final salt = crypto.derivePdkSalt(pubKey!);
+      return crypto.derivePdkWithSalt(passphrase, salt, 600000);
+    }
+
     // L1 — createNewLedger → genesis + vault populated → verify passes
     test('L1 createNewLedger → genesis + vault → chain verifiable', () async {
       final db = AppDatabase.inMemory();
@@ -1964,7 +1990,7 @@ void main() {
         reason: 'createNewLedger must store the seed in the vault',
       );
 
-      final oldPdk = crypto.derivePdk(validPassphrase, 600000);
+      final oldPdk = await _perUserPdk(crypto, db, validPassphrase);
       final decryptedSeed = crypto.decrypt(originalVaultSeed!, oldPdk);
       expect(
         decryptedSeed,
@@ -1976,7 +2002,7 @@ void main() {
 
       // Re-encrypt with new passphrase (what changePassphrase does).
       const newPp = 'NewPassphraseForTesting99!';
-      final newPdk = crypto.derivePdk(newPp, 600000);
+      final newPdk = await _perUserPdk(crypto, db, newPp);
       final newEncrypted = crypto.encrypt(decryptedSeed, newPdk);
 
       await db.customStatement(
@@ -2023,8 +2049,8 @@ void main() {
       final vaultSeed = await _readVault(db);
       expect(vaultSeed, isNotNull);
 
-      // Decrypt with PDK
-      final pdk = crypto.derivePdk(validPassphrase, 600000);
+      // Decrypt with the per-user PDK
+      final pdk = await _perUserPdk(crypto, db, validPassphrase);
       final decrypted = crypto.decrypt(vaultSeed!, pdk);
 
       // Verify it's valid base64 and 32 bytes

@@ -103,6 +103,7 @@ and `passphrase = "correct horse battery staple"`:
 | C8 | A pre-fix (fixed-salt `recovery_seed_enc` + tokens) ledger still authenticates on Web | No regression for existing users | The fix must not lock existing users out |
 
 ### Group D: Flutter auth-flow wiring — 8 tests
+> ✅ **DONE (2026-12-14)** — re-scoped into the child blueprint `docs/planning/flutter/SR04_GROUP_D_WIRING_PHASE1.md` (30 blueprint + 2 refactor assertions, groups G–M); `pdk_helpers.dart` wired into `auth_service`/`onboarding_service`/`rekey_service`. See the flaw doc for resolution.
 | ID | Assertion | Purpose | Rationale |
 |----|-----------|---------|-----------|
 | D1 | `CryptoService.derivePdkSalt(String identityPubKey)` added (pure Dart) — SHA-256(hex string)[:16] | Salt primitive on Flutter | Mirrors Group A |

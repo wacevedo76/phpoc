@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:local_auth/local_auth.dart';
 
 import '../../core/crypto/crypto_service.dart';
+import '../../core/crypto/pdk_helpers.dart';
 import '../../core/models/block.dart';
 import '../../data/storage/database.dart';
 import '../../data/storage/preferences.dart';
@@ -64,8 +65,8 @@ class AuthService {
     // 4. Verify passphrase against stored seed (vault first, genesis fallback)
     final encryptedSeed = await _readEncryptedSeed();
     if (encryptedSeed != null) {
-      final pdk = crypto.derivePdk(passphrase, CryptoService.pdkIterations);
-      _decryptSeed(pdk, encryptedSeed); // throws AuthException on failure
+      final identityPubKey = await _readIdentityPubKey();
+      _decryptSeedCandidates(passphrase, encryptedSeed, identityPubKey);
     }
 
     // 5. Cache MK in crypto service
@@ -106,9 +107,9 @@ class AuthService {
       throw AuthException('No recovery seed found — cannot export seed');
     }
 
-    // 3. Derive PDK and decrypt seed
-    final pdk = crypto.derivePdk(passphrase, CryptoService.pdkIterations);
-    return _decryptSeed(pdk, encryptedSeed);
+    // 3. Derive candidate PDKs (per-user → fixed) and decrypt the seed
+    final identityPubKey = await _readIdentityPubKey();
+    return _decryptSeedCandidates(passphrase, encryptedSeed, identityPubKey);
   }
 
   /// Re-derive the master key from the stored seed and [passphrase].
@@ -133,9 +134,9 @@ class AuthService {
       throw AuthException('No recovery seed found — cannot re-authenticate');
     }
 
-    // 3. Derive PDK and decrypt seed
-    final pdk = crypto.derivePdk(passphrase, CryptoService.pdkIterations);
-    final seedB64 = _decryptSeed(pdk, encryptedSeed);
+    // 3. Derive candidate PDKs (per-user → fixed) and decrypt the seed
+    final identityPubKey = await _readIdentityPubKey();
+    final seedB64 = _decryptSeedCandidates(passphrase, encryptedSeed, identityPubKey);
 
     // 4. Derive MK from seed and cache it
     final mk = crypto.deriveMasterKey(seedB64);
@@ -166,18 +167,27 @@ class AuthService {
           'Passphrase must be at least ${CryptoService.minPassphraseLength} characters');
     }
 
-    // 3. Validate old passphrase + decrypt seed
+    // 3. Validate old passphrase + decrypt seed (per-user → fixed candidates)
     final vaultSeed = await db.getSeedVault();
     final encryptedSeed = await _readEncryptedSeed();
     if (encryptedSeed == null) {
       throw AuthException('No recovery seed found — cannot change passphrase');
     }
 
-    final oldPdk = crypto.derivePdk(oldPassphrase, CryptoService.pdkIterations);
-    final currentSeedB64 = _decryptSeed(oldPdk, encryptedSeed);
+    final identityPubKey = await _readIdentityPubKey();
+    final currentSeedB64 =
+        _decryptSeedCandidates(oldPassphrase, encryptedSeed, identityPubKey);
 
-    // 4. Derive new PDK and re-encrypt seed
-    final newPdk = crypto.derivePdk(newPassphrase, CryptoService.pdkIterations);
+    // 4. Derive new PDK (per-user when a pub key is present, else fixed) and
+    //    re-encrypt the seed.
+    final newPdk =
+        preferredPdk(
+              crypto,
+              newPassphrase,
+              CryptoService.pdkIterations,
+              identityPubKey,
+            ) ??
+        crypto.derivePdk(newPassphrase, CryptoService.pdkIterations);
     final newEncryptedSeed = crypto.encrypt(currentSeedB64, newPdk);
 
     // 5. Store in vault (always — primary seed storage path)
@@ -370,6 +380,17 @@ class AuthService {
     }
   }
 
+  /// Read the key-independent `identity_pub_key` from the persisted genesis
+  /// block's `identity.identity_pub_key` (SR-04 per-user-salt source).
+  ///
+  /// Returns null for legacy flat genesis (no nested identity) or when the
+  /// genesis is absent/unparseable.
+  Future<String?> _readIdentityPubKey() async {
+    final genesis = await _findGenesisBlock();
+    if (genesis == null) return null;
+    return identityPubKeyFromGenesisDataEnc(genesis.dataEnc);
+  }
+
   /// Update the genesis block's data_enc with [encryptedSeed] if the
   /// genesis stores the seed in the legacy ``{"seed": ...}`` format.
   ///
@@ -432,6 +453,30 @@ class AuthService {
     } on FormatException {
       throw AuthException('Wrong passphrase — seed decryption failed');
     }
+  }
+
+  /// Decrypt an encrypted seed by trying each candidate PDK in order
+  /// (per-user → fixed). Throws [AuthException] only when ALL candidates fail
+  /// (mirrors Web `candidatePdks` loop).
+  String _decryptSeedCandidates(
+    String passphrase,
+    String encryptedSeed,
+    String? identityPubKey,
+  ) {
+    final candidates = candidatePdks(
+      crypto,
+      passphrase,
+      CryptoService.pdkIterations,
+      identityPubKey,
+    );
+    for (final pdk in candidates) {
+      try {
+        return _decryptSeed(pdk, encryptedSeed);
+      } on AuthException {
+        // Wrong-salt PDK — try the next candidate.
+      }
+    }
+    throw AuthException('Wrong passphrase — cannot decrypt recovery seed');
   }
 }
 
