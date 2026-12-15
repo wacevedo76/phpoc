@@ -1,14 +1,25 @@
 /**
- * reauth_logic_test.mjs — Re-auth logic unit tests (TDD RED phase).
+ * reauth_logic_test.mjs — Re-auth logic unit tests.
  *
  * Tests the pure performReauth() function that drives the
- * ReauthOverlay component: derive MK → _reconcileAndClaim → success.
+ * ReauthOverlay component: recover seed from genesis envelope → derive MK →
+ * _reconcileAndClaim → success.
+ *
+ * SR-03: performReauth no longer reads the raw `phpoc_seed` key — it recovers
+ * the seed from the genesis `identity.recovery_seed_enc` envelope (fail-closed:
+ * a wrong passphrase ⇒ wrong PDK ⇒ decrypt() throws "Incorrect passphrase.").
  *
  * Usage:
  *   node test/reauth_logic_test.mjs
  */
 
 import { TestHelpers } from './test_helpers.mjs';
+import {
+  KeyedMockCrypto,
+  buildGenesisEnvelope,
+  MemoryStorage,
+  PBKDF2_ITERATIONS,
+} from './sr03_test_support.mjs';
 
 const t = new TestHelpers();
 
@@ -16,31 +27,19 @@ const t = new TestHelpers();
 // Mock helpers
 // ══════════════════════════════════════════════════════════════════════
 
-function createMockStorage(seed) {
-  const store = new Map();
-  if (seed) store.set('phpoc_seed', seed);
-  return {
-    get: async (key) => store.get(key) ?? null,
-    set: async (key, val) => { store.set(key, val); },
-    delete: async (key) => { store.delete(key); },
-    list: async () => Array.from(store.keys()),
-    clear: async () => { store.clear(); },
-  };
+const SEED = 'test-seed-abc123';
+const PASSPHRASE = 'correct-pass';
+
+function createMockStorage({ seed = SEED, passphrase = PASSPHRASE, withStaleRawSeed = false } = {}) {
+  const crypto = new KeyedMockCrypto();
+  const genesis = buildGenesisEnvelope({ seed, passphrase, crypto });
+  const initial = { 'ledger:blocks': [genesis] };
+  if (withStaleRawSeed) initial['phpoc_seed'] = seed;
+  return new MemoryStorage(initial);
 }
 
-function createMockCrypto({ authenticateShouldThrow = false } = {}) {
-  let _mk = null;
-  return {
-    getMasterKey: () => _mk,
-    setMasterKey: (mk) => { _mk = mk; },
-    clearMasterKey: () => { _mk = null; },
-    hasMasterKey: () => _mk !== null,
-    authenticate: (passphrase, seed, iterations) => {
-      // Real authenticate is synchronous (WASM call)
-      if (authenticateShouldThrow) throw new Error('Invalid passphrase');
-      return `mk-${passphrase}-${seed.slice(0, 8)}-${iterations}`;
-    },
-  };
+function createMockCrypto() {
+  return new KeyedMockCrypto();
 }
 
 function createMockSync({ reconcileShouldThrow = false } = {}) {
@@ -60,8 +59,8 @@ function createMockSync({ reconcileShouldThrow = false } = {}) {
 // performReauth(passphrase, storage, crypto, sync, iterations)
 //
 // The core re-auth function that the ReauthOverlay calls on submit.
-//   1. Reads stored seed from storage
-//   2. Derives master key via crypto.authenticate()
+//   1. Reads the genesis block, recovers the seed from its envelope
+//   2. Derives master key via crypto.deriveMasterKey(seed)
 //   3. Sets master key on crypto service
 //   4. Calls sync._reconcileAndClaim(mk) to pull/merge/push/create cookie
 //   5. Returns { success: true } on success
@@ -74,7 +73,6 @@ try {
   const mod = await import('../src/sync/reauth.js');
   performReauth = mod.performReauth;
 } catch {
-  // RED phase — module doesn't exist yet
   performReauth = null;
 }
 
@@ -84,21 +82,21 @@ try {
 
 console.log('\n=== Group A: Happy Path ===');
 
-// A1. Valid passphrase + seed → derive MK → reconcile → success
+// A1. Valid passphrase + envelope → recover seed → derive MK → reconcile → success
 {
   if (!performReauth) {
     t.assert(false, 'A1. performReauth exists (RED — not yet implemented)');
   } else {
-    const storage = createMockStorage('test-seed-abc123');
+    const storage = createMockStorage();
     const crypto = createMockCrypto();
     const sync = createMockSync();
-    const result = await performReauth('correct-pass', storage, crypto, sync, 600000);
+    const result = await performReauth(PASSPHRASE, storage, crypto, sync, PBKDF2_ITERATIONS);
     t.assert(result.success === true, 'A1a. returns { success: true }');
     t.assert(crypto.hasMasterKey(), 'A1b. master key is cached after re-auth');
     t.assertEq(sync.reconcileCalls.length, 1, 'A1c. _reconcileAndClaim called exactly once');
     t.assert(
-      sync.reconcileCalls[0].startsWith('mk-correct-pass-test-see'),
-      'A1d. _reconcileAndClaim called with derived master key'
+      sync.reconcileCalls[0] === crypto.deriveMasterKey(SEED),
+      'A1d. _reconcileAndClaim called with envelope-derived master key',
     );
   }
 }
@@ -108,12 +106,17 @@ console.log('\n=== Group A: Happy Path ===');
   if (!performReauth) {
     t.assert(false, 'A2. MK set before reconcile (RED — not yet implemented)');
   } else {
-    const storage = createMockStorage('seed-xyz');
+    const storage = createMockStorage({ seed: 'seed-xyz-123456' });
     const crypto = createMockCrypto();
-    const sync = createMockSync();
-    
-    // Track whether setMasterKey was called before _reconcileAndClaim
+
+    // Track whether setMasterKey was called before _reconcileAndClaim.
+    // Use Object.create so prototype methods (derivePdkSalt/decrypt/…) survive.
     const callOrder = [];
+    const wrappedCrypto = Object.create(crypto);
+    wrappedCrypto.setMasterKey = (mk) => {
+      callOrder.push('setMK');
+      crypto.setMasterKey(mk);
+    };
     const wrappedSync = {
       reconcileCalls: [],
       _reconcileAndClaim: async (mk) => {
@@ -122,15 +125,8 @@ console.log('\n=== Group A: Happy Path ===');
         return 'READY';
       },
     };
-    const wrappedCrypto = {
-      ...crypto,
-      setMasterKey: (mk) => {
-        callOrder.push('setMK');
-        crypto.setMasterKey(mk);
-      },
-    };
-    
-    await performReauth('pass', storage, wrappedCrypto, wrappedSync, 600000);
+
+    await performReauth(PASSPHRASE, storage, wrappedCrypto, wrappedSync, PBKDF2_ITERATIONS);
     t.assertEq(callOrder[0], 'setMK', 'A2a. setMasterKey called before _reconcileAndClaim');
     t.assertEq(callOrder[1], 'reconcile', 'A2b. _reconcileAndClaim called after setMasterKey');
   }
@@ -142,42 +138,42 @@ console.log('\n=== Group A: Happy Path ===');
 
 console.log('\n=== Group B: Error Paths ===');
 
-// B1. No seed in storage → throws descriptive error
+// B1. No envelope in storage → throws descriptive error
 {
   if (!performReauth) {
-    t.assert(false, 'B1. no seed → error (RED — not yet implemented)');
+    t.assert(false, 'B1. no envelope → error (RED — not yet implemented)');
   } else {
-    const storage = createMockStorage(null); // No seed
+    const storage = new MemoryStorage(); // no ledger:blocks → no envelope
     const crypto = createMockCrypto();
     const sync = createMockSync();
     try {
-      await performReauth('pass', storage, crypto, sync, 600000);
-      t.assert(false, 'B1a. should throw when no seed in storage');
+      await performReauth(PASSPHRASE, storage, crypto, sync, PBKDF2_ITERATIONS);
+      t.assert(false, 'B1a. should throw when no envelope in storage');
     } catch (err) {
       t.assert(
-        err.message.toLowerCase().includes('seed') || err.message.toLowerCase().includes('recovery'),
-        'B1a. error message mentions seed/recovery'
+        err.message.toLowerCase().includes('seed') || err.message.toLowerCase().includes('recovery') || err.message.toLowerCase().includes('envelope'),
+        'B1a. error message mentions seed/recovery/envelope'
       );
       t.assert(!crypto.hasMasterKey(), 'B1b. MK is NOT cached after failed re-auth');
     }
   }
 }
 
-// B2. Wrong passphrase → authenticate throws → error propagated
+// B2. Wrong passphrase → recovery fails closed → "Incorrect passphrase."
 {
   if (!performReauth) {
     t.assert(false, 'B2. wrong passphrase → error (RED — not yet implemented)');
   } else {
-    const storage = createMockStorage('seed-123');
-    const crypto = createMockCrypto({ authenticateShouldThrow: true });
+    const storage = createMockStorage(); // envelope for PASSPHRASE
+    const crypto = createMockCrypto();
     const sync = createMockSync();
     try {
-      await performReauth('wrong-pass', storage, crypto, sync, 600000);
+      await performReauth('wrong-pass', storage, crypto, sync, PBKDF2_ITERATIONS);
       t.assert(false, 'B2a. should throw on wrong passphrase');
     } catch (err) {
       t.assert(
-        err.message.toLowerCase().includes('passphrase') || err.message.toLowerCase().includes('auth'),
-        'B2a. error message mentions passphrase/auth'
+        err.message.toLowerCase().includes('passphrase') || err.message.toLowerCase().includes('incorrect'),
+        'B2a. error message mentions passphrase/incorrect'
       );
       t.assert(!crypto.hasMasterKey(), 'B2b. MK is NOT cached after failed auth');
       t.assertEq(sync.reconcileCalls.length, 0, 'B2c. _reconcileAndClaim NOT called on auth failure');
@@ -190,11 +186,11 @@ console.log('\n=== Group B: Error Paths ===');
   if (!performReauth) {
     t.assert(false, 'B3. reconcile fails → error (RED — not yet implemented)');
   } else {
-    const storage = createMockStorage('seed-456');
+    const storage = createMockStorage({ seed: 'seed-456-7890' });
     const crypto = createMockCrypto();
     const sync = createMockSync({ reconcileShouldThrow: true });
     try {
-      await performReauth('pass', storage, crypto, sync, 600000);
+      await performReauth(PASSPHRASE, storage, crypto, sync, PBKDF2_ITERATIONS);
       t.assert(false, 'B3a. should throw on reconcile failure');
     } catch (err) {
       t.assert(
@@ -212,11 +208,11 @@ console.log('\n=== Group B: Error Paths ===');
   if (!performReauth) {
     t.assert(false, 'B4. empty passphrase → error (RED — not yet implemented)');
   } else {
-    const storage = createMockStorage('seed-789');
+    const storage = createMockStorage({ seed: 'seed-789-0123' });
     const crypto = createMockCrypto();
     const sync = createMockSync();
     try {
-      await performReauth('   ', storage, crypto, sync, 600000);
+      await performReauth('   ', storage, crypto, sync, PBKDF2_ITERATIONS);
       t.assert(false, 'B4a. should throw on empty passphrase');
     } catch (err) {
       t.assert(
@@ -239,34 +235,37 @@ console.log('\n=== Group C: State Hygiene ===');
   if (!performReauth) {
     t.assert(false, 'C1. previous MK cleared (RED — not yet implemented)');
   } else {
-    const storage = createMockStorage('seed-c1');
+    const storage = createMockStorage({ seed: 'seed-c1-123456' });
     const crypto = createMockCrypto();
     crypto.setMasterKey('stale-old-mk');
     const sync = createMockSync();
-    
+
     t.assert(crypto.hasMasterKey(), 'C1a. stale MK present before re-auth');
-    await performReauth('fresh-pass', storage, crypto, sync, 600000);
+    await performReauth(PASSPHRASE, storage, crypto, sync, PBKDF2_ITERATIONS);
     const currentMk = crypto.getMasterKey();
     t.assertNeq(currentMk, 'stale-old-mk', 'C1b. stale MK replaced with new derived key');
-    t.assert(currentMk.startsWith('mk-fresh-pass'), 'C1c. new MK is from fresh passphrase');
+    t.assert(currentMk === crypto.deriveMasterKey('seed-c1-123456'), 'C1c. new MK derived from envelope seed');
   }
 }
 
-// C2. Successful re-auth does NOT clear identity info (unlike logout)
+// C2. Successful re-auth does NOT write or read the raw seed key (SR-03)
 {
   if (!performReauth) {
-    t.assert(false, 'C2. identity info preserved (RED — not yet implemented)');
+    t.assert(false, 'C2. no raw seed read/write (RED — not yet implemented)');
   } else {
-    const storage = createMockStorage('seed-c2');
+    const storage = createMockStorage({ seed: 'seed-c2-123456' });
     const crypto = createMockCrypto();
     const sync = createMockSync();
-    
-    await performReauth('pass', storage, crypto, sync, 600000);
+
+    await performReauth(PASSPHRASE, storage, crypto, sync, PBKDF2_ITERATIONS);
     t.assert(crypto.hasMasterKey(), 'C2a. MK is cached after successful re-auth');
-    
-    // Verify storage still has the seed (re-auth reads it, doesn't delete it)
-    const seed = await storage.get('phpoc_seed');
-    t.assert(seed === 'seed-c2', 'C2b. seed preserved in storage after re-auth');
+
+    // SR-03: the seed lives only in the genesis envelope — never as `phpoc_seed`.
+    t.assert(!storage.reads.includes('phpoc_seed'), 'C2b. reauth never read the raw `phpoc_seed` key');
+    t.assert(!storage.writes.includes('phpoc_seed'), 'C2c. reauth never wrote the raw `phpoc_seed` key');
+
+    const blocks = await storage.get('ledger:blocks');
+    t.assert(blocks && blocks[0] && blocks[0].identity.recovery_seed_enc, 'C2d. seed envelope preserved after re-auth');
   }
 }
 

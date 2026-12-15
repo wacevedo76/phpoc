@@ -192,9 +192,14 @@ describe('SR-04 Group C — wiring', () => {
     const pdkPerUser = `peruser:${PASSPHRASE}:${SALT_HEX}`;
     const storage = {
       get: async (key) => {
-        if (key === 'phpoc_seed') return SEED;
-        if (key === 'phpoc_passphrase_hash') return refSha256(`${pdkPerUser}:${SEED}`);
-        if (key === 'ledger:blocks') return [{ identity: { identity_pub_key: PUB_KEY } }];
+        if (key === 'ledger:blocks') {
+          return [{
+            identity: {
+              identity_pub_key: PUB_KEY,
+              recovery_seed_enc: cryptoMock.encrypt(SEED, pdkPerUser),
+            },
+          }];
+        }
         return null;
       },
       set: async () => {},
@@ -211,9 +216,13 @@ describe('SR-04 Group C — wiring', () => {
     const pdkFixed = `fixed:${PASSPHRASE}`;
     const storage = {
       get: async (key) => {
-        if (key === 'phpoc_seed') return SEED;
-        if (key === 'phpoc_passphrase_hash') return refSha256(`${pdkFixed}:${SEED}`);
-        return null; // no ledger:blocks → no pub key
+        if (key === 'ledger:blocks') {
+          // Genesis envelope without identity_pub_key → fixed-salt PDK only.
+          return [{
+            identity: { recovery_seed_enc: cryptoMock.encrypt(SEED, pdkFixed) },
+          }];
+        }
+        return null;
       },
       set: async () => {},
       delete: async () => {},
@@ -227,11 +236,15 @@ describe('SR-04 Group C — wiring', () => {
   test('C6: exportWithAuth verifies the passphrase with the per-user salt', async () => {
     const cryptoMock = makeMockCrypto();
     const pdkPerUser = `peruser:${PASSPHRASE}:${SALT_HEX}`;
-    const blocks = [{ type: 'genesis', identity: { identity_pub_key: PUB_KEY } }];
+    const blocks = [{
+      type: 'genesis',
+      identity: {
+        identity_pub_key: PUB_KEY,
+        recovery_seed_enc: cryptoMock.encrypt(SEED, pdkPerUser),
+      },
+    }];
     const storage = {
       get: async (key) => {
-        if (key === 'phpoc_seed') return SEED;
-        if (key === 'phpoc_passphrase_hash') return refSha256(`${pdkPerUser}:${SEED}`);
         if (key === 'ledger:blocks') return blocks;
         return null;
       },

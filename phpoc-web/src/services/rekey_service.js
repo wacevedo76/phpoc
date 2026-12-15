@@ -18,9 +18,10 @@
  *     over the new block hash with the SAME identity secret (via crypto.sign).
  *
  * Web-specific deltas (vs Flutter/Python):
- *   - Dual seed storage: `phpoc_seed` + genesis `recovery_seed_enc` + the two
- *     passphrase tokens (`phpoc_passphrase_hash`, `phpoc_pdk_token`) are all
- *     rewritten.
+ *   - Single source of truth for the seed: the genesis `recovery_seed_enc`
+ *     envelope (SR-03). The raw `phpoc_seed` key is no longer read or written.
+ *     The two passphrase tokens (`phpoc_passphrase_hash`, `phpoc_pdk_token`)
+ *     and the genesis envelope are all rewritten.
  *   - Entry `hash` is ciphertext-bound on web (computeEntryHash hashes the
  *     encrypted data dict), so every entry hash is recomputed after re-encrypt.
  *     `content_hash` is plaintext-bound and carried through unchanged.
@@ -32,20 +33,22 @@
 
 import { computeSeal } from '../ledger/seal_fields.js';
 import { computeEntryHash, getBlockHash } from '../ledger/utils.js';
-import { candidatePdks, preferredPdk, identityPubKeyFromGenesis } from '../crypto/pdk.js';
+import { candidatePdks, preferredPdk, identityPubKeyFromGenesis, PBKDF2_ITERATIONS } from '../crypto/pdk.js';
+import { recoverSeedFromGenesis } from '../crypto/seed_vault.js';
+import {
+  PASSPHRASE_HASH_KEY,
+  PDK_TOKEN_KEY,
+  VERIFY_TOKEN,
+  storePassphraseTokens,
+} from '../crypto/passphrase_tokens.js';
 
 // ── Storage keys (web contract) ────────────────────────────────────────────
-const STORED_SEED_KEY = 'phpoc_seed';
-const STORED_PASSPHRASE_HASH_KEY = 'phpoc_passphrase_hash';
-const PDK_TOKEN_KEY = 'phpoc_pdk_token';
 const IDENTITY_SECRET_KEY = 'phpoc_identity_secret';
 const BLOCKS_KEY = 'ledger:blocks';
 const COMMONPLACE_BLOCKS_KEY = 'commonplace:blocks';
 const COOKIE_KEY = 'cookie';
 const REKEYED_KEY = 'phpoc_rekeyed';
 const BACKUP_KEY = 'phpoc_rekey_backup';
-const VERIFY_TOKEN = 'phpoc_pdk_verify';
-const PBKDF2_ITERATIONS = 600000;
 
 /** Return the hash key of a block irrespective of its type. */
 function hashKeyFor(block) {
@@ -109,11 +112,12 @@ export class RekeyService {
   /**
    * Write a recovery backup (blocks + seed) before any mutation, and return
    * the backup key + the full snapshot.
+   * @param {string} seed - The recovered old seed to back up (SR-03: no
+   *   longer read from the raw `phpoc_seed` key).
    * @returns {Promise<{backupKey: string, snapshot: string}>}
    */
-  async preflightSnapshotAndWrite() {
+  async preflightSnapshotAndWrite(seed) {
     const blocks = (await this.storage.get(BLOCKS_KEY)) || [];
-    const seed = await this.storage.get(STORED_SEED_KEY);
     const backup = {
       version: 1,
       taken_at: Date.now(),
@@ -163,7 +167,7 @@ export class RekeyService {
   async _verifyPassphrase(passphrase, seed, identityPubKey = null) {
     if (!passphrase) return false;
 
-    const storedHash = await this.storage.get(STORED_PASSPHRASE_HASH_KEY);
+    const storedHash = await this.storage.get(PASSPHRASE_HASH_KEY);
     const pdkToken = await this.storage.get(PDK_TOKEN_KEY);
     if (!storedHash && !pdkToken) {
       // No token stored — cannot verify (legacy ledger); allow through.
@@ -319,12 +323,7 @@ export class RekeyService {
    * @private
    */
   async _persistNewKeySet(newSeed, newPdk) {
-    await this.storage.set(STORED_SEED_KEY, newSeed);
-    await this.storage.set(PDK_TOKEN_KEY, this.crypto.encrypt(VERIFY_TOKEN, newPdk));
-    await this.storage.set(
-      STORED_PASSPHRASE_HASH_KEY,
-      this.crypto.sha256(newPdk + ':' + newSeed),
-    );
+    await storePassphraseTokens(this.storage, this.crypto, newPdk, newSeed);
   }
 
   /** Persist the one-time re-key marker (B4 double-run guard). @private */
@@ -375,9 +374,21 @@ export class RekeyService {
       throw new Error('No ledger chain to re-key.');
     }
 
-    const oldSeed = await this.storage.get(STORED_SEED_KEY);
-    if (!oldSeed) {
-      throw new Error('No stored recovery seed — cannot re-key.');
+    // SR-03: recover the OLD seed from the genesis envelope. Fail-closed — a
+    // wrong passphrase ⇒ wrong PDK ⇒ decrypt() throws "Incorrect passphrase.".
+    let oldSeed;
+    try {
+      ({ seed: oldSeed } = recoverSeedFromGenesis(
+        this.crypto,
+        oldPassphrase,
+        blocks[0],
+        PBKDF2_ITERATIONS,
+      ));
+    } catch (err) {
+      if (err.message === 'No recovery seed envelope found. The ledger may be corrupted.') {
+        throw new Error('No stored recovery seed — cannot re-key.');
+      }
+      throw err;
     }
 
     // SR-04: per-user salt comes from the genesis identity_pub_key (when present).
@@ -391,8 +402,9 @@ export class RekeyService {
     // Identity secret is device-scoped and key-independent — preserve it.
     const identitySecret = await this._recoverIdentitySecret(blocks, oldMk);
 
-    // D5: backup before any write.
-    const { backupKey } = await this.preflightSnapshotAndWrite();
+    // D5: backup before any write (carries the recovered OLD seed, not raw
+    // `phpoc_seed`).
+    const { backupKey } = await this.preflightSnapshotAndWrite(oldSeed);
 
     // R3/R4: fresh seed + new key set.
     const newSeedValue = newSeed || this.mintNewSeed(oldSeed);

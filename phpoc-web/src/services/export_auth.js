@@ -2,50 +2,37 @@
  * export_auth.js — Export with always-fresh passphrase authentication.
  *
  * The key design choice: sensitive operations (export) must ALWAYS
- * re-derive the master key via crypto.authenticate(). The cached
+ * re-derive the master key from the recovery seed. The cached
  * getMasterKey() must never be used as a shortcut.
  *
- * ⚠️  Known limitation (2026-07-04): The WASM authenticate() currently
- * ignores the passphrase and returns derive_master_key(seed) —
- * the seed is the master key. Passphrase validation is therefore
- * best-effort via genesis block seal verification. Full fix requires
- * architectural alignment with Python (seed encrypted by PDK).
- * Tracked as Phase 6 backlog item P1 (cross-client format unification).
+ * SR-03: the recovery seed is no longer read from the raw `phpoc_seed`
+ * IndexedDB key. It is recovered from the genesis `identity.recovery_seed_enc`
+ * envelope (PDK-encrypted) via `recoverSeedFromGenesis`. A wrong passphrase
+ * yields a wrong PDK, and decrypt() fails closed, so the export is rejected
+ * with "Incorrect passphrase." before any blob is produced.
  *
  * @module export_auth
  */
 
 import { exportLedgerFull } from './ledger_export.js';
-import { jsonSort } from '../ledger/utils.js';
-import { candidatePdks, identityPubKeyFromGenesis } from '../crypto/pdk.js';
-
-// ── Protocol constants ──────────────────────────────────────────────
-
-/** PBKDF2-HMAC-SHA256 iterations per OWASP 2026 (ADR-004). */
-const PBKDF2_ITERATIONS = 600000;
-
-/** IndexedDB key for the Base64-encoded 32-byte recovery seed. */
-const SEED_KEY = 'phpoc_seed';
-
-/** IndexedDB key for the PBKDF2 passphrase validation hash. */
-const PASSPHRASE_HASH_KEY = 'phpoc_passphrase_hash';
+import { recoverSeedFromGenesis } from '../crypto/seed_vault.js';
+import { PBKDF2_ITERATIONS } from '../crypto/pdk.js';
 
 // ── Public API ──────────────────────────────────────────────────────
 
 /**
  * Authenticate with passphrase and export the full ledger.
  *
- * Always calls crypto.authenticate(passphrase, seed, iterations) —
- * never falls back to cached getMasterKey(). The derived key is
- * used to seal the export and then discarded (not cached).
+ * Recovers the seed from the genesis envelope (fail-closed), derives the
+ * master key, seals the export with it, and then discards it (not cached).
  *
  * @param {object} opts
- * @param {object} opts.crypto    - CryptoService with authenticate(), seal()
+ * @param {object} opts.crypto    - CryptoService with decrypt(), deriveMasterKey(), seal()
  * @param {object} opts.storage   - Storage backend with get(key)
  * @param {string} opts.passphrase - User-provided passphrase (non-empty)
  * @param {object[]} opts.blocks   - Committed ledger blocks to export (may be [])
  * @returns {Promise<{blob: Blob, filename: string}>}
- * @throws {Error} If seed missing, passphrase empty, or no data to export
+ * @throws {Error} If seed envelope missing, passphrase empty, or no data to export
  */
 export async function exportWithAuth({
   crypto,
@@ -63,66 +50,39 @@ export async function exportWithAuth({
     throw new Error('Blocks must be an array.');
   }
 
-  // ── 1. Read recovery seed from storage ──────────────────────
-  const seed = await storage.get(SEED_KEY);
-  if (!seed) {
-    throw new Error('No recovery seed found — cannot authenticate.');
+  // ── 1. Validate data before touching any key material ───────
+  if (blocks.length === 0) {
+    throw new Error('No data to export.');
   }
 
-  // ── 2. Always re-derive the master key ──────────────────────
-  const authMasterKey = crypto.authenticate(
-    String(passphrase).trim(),
-    seed,
-    PBKDF2_ITERATIONS,
-  );
+  // ── 2. Recover the seed from the genesis envelope ────────────
+  // Fail-closed: wrong passphrase ⇒ wrong PDK ⇒ decrypt() throws ⇒
+  // "Incorrect passphrase." (SR-03: never read the raw phpoc_seed key).
+  const genesisBlock = _findGenesisBlock(blocks);
+  let seed;
+  try {
+    ({ seed } = recoverSeedFromGenesis(
+      crypto,
+      String(passphrase).trim(),
+      genesisBlock,
+      PBKDF2_ITERATIONS,
+    ));
+  } catch (err) {
+    if (err.message === 'No recovery seed envelope found. The ledger may be corrupted.') {
+      throw err;
+    }
+    throw new Error('Incorrect passphrase.');
+  }
+
+  // ── 3. Always re-derive the master key from the recovered seed ──
+  const authMasterKey = crypto.deriveMasterKey(seed);
 
   // Defense-in-depth: non-standard crypto may return null/undefined.
   if (!authMasterKey) {
     throw new Error('Key derivation failed — crypto service returned no key.');
   }
 
-  // ── 3. Verify passphrase via stored PBKDF2 hash ──────────
-  // Phase 6 P1 Step 1: JS-layer passphrase validation that
-  // works regardless of WASM authenticate() architecture.
-  // SR-04: derive the PDK with the per-user salt first, then fall back to
-  // the legacy fixed "session-salt" PDK for pre-migration ledgers.
-  const storedHash = await storage.get(PASSPHRASE_HASH_KEY);
-  if (storedHash) {
-    const trimmedPass = String(passphrase).trim();
-    const normalized = trimmedPass.normalize('NFC');
-    const identityPubKey = identityPubKeyFromGenesis(_findGenesisBlock(blocks));
-    let matched = false;
-    for (const pdk of candidatePdks(crypto, normalized, PBKDF2_ITERATIONS, identityPubKey)) {
-      if (crypto.sha256(pdk + ':' + seed) === storedHash) {
-        matched = true;
-        break;
-      }
-    }
-    if (!matched) {
-      throw new Error('Incorrect passphrase.');
-    }
-  } else {
-    // Fallback: no stored hash (pre-Phase-6-P1 ledger). Try genesis
-    // seal verification as best-effort check.
-    if (blocks.length > 0) {
-      const genesisBlock = _findGenesisBlock(blocks);
-      const blockHash = genesisBlock ? (genesisBlock.block_hash || genesisBlock.day_hash) : undefined;
-      if (genesisBlock && blockHash) {
-        try {
-          _verifyGenesisSeal(crypto, genesisBlock, authMasterKey);
-        } catch (err) {
-          throw new Error('Incorrect passphrase.');
-        }
-      }
-    }
-  }
-
-  // ── 4. Validate data ────────────────────────────────────────
-  if (blocks.length === 0) {
-    throw new Error('No data to export.');
-  }
-
-  // ── 5. Build, seal, and return ──────────────────────────────
+  // ── 4. Build, seal, and return ──────────────────────────────
   const blob = await exportLedgerFull(blocks, crypto, authMasterKey);
 
   const filename = `ph-ledger-full-export-${new Date().toISOString().slice(0, 10)}.json`;
@@ -142,36 +102,4 @@ function _findGenesisBlock(blocks) {
   return blocks.find(
     (b) => b.type === 'genesis' || b.block_type === 'genesis' || b.day_index === 0,
   );
-}
-
-/**
- * Verify the genesis block seal to validate passphrase correctness.
- *
- * Rebuilds the genesis block's canonical JSON (excluding seal and
- * signature fields) and verifies the HMAC seal against the derived key.
- *
- * I-17: genesis uses block_hash (canonical); fall back to day_hash
- * for old-format genesis blocks.
- *
- * @param {object} crypto - CryptoService with verifySeal().
- * @param {object} genesisBlock - The genesis block with day_hash/block_hash.
- * @param {string} masterKey - Derived master key to verify.
- * @throws {Error} If seal verification fails.
- */
-function _verifyGenesisSeal(crypto, genesisBlock, masterKey) {
-  // Rebuild genesis data WITHOUT the seal and signature.
-  const sealData = {};
-  for (const [k, v] of Object.entries(genesisBlock)) {
-    if (k !== 'day_hash' && k !== 'block_hash' && k !== 'signature') {
-      sealData[k] = v;
-    }
-  }
-
-  // Canonical form with sorted keys (same as genesis creation).
-  const canonical = jsonSort(sealData);
-  const storedHash = genesisBlock.block_hash || genesisBlock.day_hash;
-  const valid = crypto.verifySeal(canonical, storedHash, masterKey);
-  if (!valid) {
-    throw new Error('Seal verification failed');
-  }
 }

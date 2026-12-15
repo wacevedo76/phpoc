@@ -107,6 +107,36 @@ class MockCrypto {
       .digest('hex');
   }
 
+  // ── SR-03 keyed seed-envelope crypto (deterministic, fail-closed) ──
+  // recoverSeedFromGenesis() decrypts the genesis recovery_seed_enc with the
+  // PDK derived from the passphrase; a wrong passphrase ⇒ wrong PDK ⇒ decrypt()
+  // throws, mirroring real AES-GCM auth-tag fail-closed behavior.
+  derivePdkSalt(identityPubKeyHex) {
+    if (typeof identityPubKeyHex !== 'string' || !identityPubKeyHex.trim()) {
+      throw new Error('identity_pub_key is required for per-user salt derivation.');
+    }
+    return this.sha256(identityPubKeyHex.trim()).substring(0, 32);
+  }
+  derivePdkWithSalt(passphrase, saltHex, iterations) {
+    return this.sha256(`pdk-salt:${passphrase}:${saltHex}:${iterations}`);
+  }
+  derivePdk(passphrase, iterations) {
+    return this.sha256(`pdk-fixed:${passphrase}:${iterations}`);
+  }
+  deriveMasterKey(seed) {
+    return this.sha256(`mk:${seed}`);
+  }
+  encrypt(plaintext, keyHex) {
+    return `kenc:${this.sha256(keyHex)}:${plaintext}`;
+  }
+  decrypt(ciphertextHex, keyHex) {
+    const prefix = `kenc:${this.sha256(keyHex)}:`;
+    if (typeof ciphertextHex !== 'string' || !ciphertextHex.startsWith(prefix)) {
+      throw new Error('decrypt: auth tag mismatch');
+    }
+    return ciphertextHex.slice(prefix.length);
+  }
+
   // For staging blob obfuscation
   obfuscateBlob(plaintext, mk) {
     const plainBytes = Buffer.from(plaintext, 'utf-8');
@@ -208,9 +238,23 @@ async function setupRemoteLedger(transport, genesis) {
   await transport.push('ledger:blocks', new TextEncoder().encode(blocks));
 }
 
+/** Build a genesis-like envelope whose recovery_seed_enc holds `seed` under `passphrase`. */
+function makeGenesisEnvelope(seed, passphrase = 'pass') {
+  const crypto = new MockCrypto();
+  const pubKey = crypto.sha256('identity-secret').substring(0, 64);
+  const pdk = crypto.derivePdkWithSalt(passphrase, crypto.derivePdkSalt(pubKey), 600000);
+  return {
+    type: 'genesis',
+    identity: {
+      identity_pub_key: pubKey,
+      recovery_seed_enc: crypto.encrypt(seed, pdk),
+    },
+  };
+}
+
 function makeReauthStorage(seed) {
   const backend = new MemoryBackend();
-  backend._store.set('phpoc_seed', seed);
+  backend._store.set('ledger:blocks', [makeGenesisEnvelope(seed)]);
   return backend;
 }
 
@@ -441,19 +485,11 @@ console.log('\n=== Group B: performReauth — Genesis Mismatch Propagation ===')
     t.assert(false, 'B4. performReauth not imported (RED)');
   } else {
     const storage = makeReauthStorage('test-seed-b4');
-    const crypto = new MockCrypto();
-
-    const badCrypto = {
-      ...crypto,
-      authenticate: () => { throw new Error('Invalid passphrase'); },
-      clearMasterKey() {},
-      setMasterKey() {},
-      getMasterKey() { return null; },
-    };
+    const crypto = makeReauthCrypto();
     const sync = makeSync(new MemoryBackend(), crypto, null);
 
     try {
-      await performReauth('wrong-pass', storage, badCrypto, sync, 600000);
+      await performReauth('wrong-pass', storage, crypto, sync, 600000);
       t.assert(false, 'B4a. should throw on wrong passphrase');
     } catch (err) {
       t.assert(
@@ -520,8 +556,12 @@ console.log('\n=== Group C: performReauth — No Regression ===');
     const sync = makeSync(new MemoryBackend(), crypto, null);
 
     await performReauth('pass', storage, crypto, sync, 600000);
-    const seed = await storage.get('phpoc_seed');
-    t.assertEq(seed, 'test-seed-c2', 'C2a. seed preserved after successful re-auth');
+    const blocks = await storage.get('ledger:blocks');
+    t.assert(
+      blocks && blocks[0] && blocks[0].identity && blocks[0].identity.recovery_seed_enc,
+      'C2a. seed envelope preserved after successful re-auth'
+    );
+    t.assertEq(await storage.get('phpoc_seed'), undefined, 'C2b. no raw phpoc_seed key written (SR-03)');
   }
 }
 
@@ -800,21 +840,23 @@ console.log('\n=== Group F: performReauth Error-Path Coverage (Stage 1.5) ===');
     'F3a. cached mismatch without remote → GENESIS_MISMATCH');
 }
 
-// F4. Empty seed stored → error message
+// F4. Empty seed envelope → error message
 {
-  console.log('  F4. Empty seed → clear error');
+  console.log('  F4. Empty envelope → clear error');
   if (!hasPerformReauth) {
     t.assert(false, 'F4. performReauth not imported (RED)');
   } else {
     const storage = {
-      get: async (key) => key === 'phpoc_seed' ? '' : null,
+      get: async (key) => key === 'ledger:blocks'
+        ? [{ type: 'genesis', identity: { recovery_seed_enc: '' } }]
+        : null,
     };
     const crypto = makeReauthCrypto();
     const sync = makeSync(new MemoryBackend(), crypto, null);
 
     try {
       await performReauth('pass', storage, crypto, sync, 600000);
-      t.assert(false, 'F4a. should throw on empty seed');
+      t.assert(false, 'F4a. should throw on empty envelope');
     } catch (err) {
       t.assert(
         err.message.toLowerCase().includes('seed') || err.message.toLowerCase().includes('recovery'),

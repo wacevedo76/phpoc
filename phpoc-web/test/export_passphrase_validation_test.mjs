@@ -1,17 +1,20 @@
 /**
- * export_passphrase_validation_test.mjs — E2E-06 Phase 2 (RED)
+ * export_passphrase_validation_test.mjs — E2E-06 (updated for SR-03).
  *
  * Tests the extracted exportWithAuth() function that replaces the inline
  * passphrase-bypass bug in DevModeContext.jsx exportLedgerAction.
  *
- * Bug: exportLedgerAction checks getMasterKey() first. If cached MK is
- * non-null, authenticate() is never called — any passphrase works.
+ * Bug (fixed): exportLedgerAction checked getMasterKey() first. If cached MK
+ * was non-null, authenticate() was never called — any passphrase worked.
  *
- * Fix: Always call authenticate(passphrase, seed) for sensitive ops.
- * Never use cached MK to skip passphrase validation for export.
+ * Fix: Always re-derive the master key from the recovery seed for sensitive
+ * ops. Never use cached MK to skip passphrase validation for export.
  *
- * Module under test: ../src/services/export_auth.js (DOES NOT EXIST YET)
- * Expected result: ALL 28 tests FAIL — classic RED phase of TDD.
+ * SR-03: the seed is recovered from the genesis `identity.recovery_seed_enc`
+ * envelope (fail-closed — a wrong passphrase ⇒ wrong PDK ⇒ decrypt() throws
+ * "Incorrect passphrase."). The raw `phpoc_seed` IndexedDB key is never read.
+ *
+ * Module under test: ../src/services/export_auth.js
  *
  * Test groups:
  *   Group A — Cached Master Key Bypass (7 tests)
@@ -19,6 +22,7 @@
  *   Group C — Master Key Cache Safety (5 tests)
  *   Group D — Error Messaging & UX Flow (5 tests)
  *   Group E — Integration & Regression (7 tests)
+ *   Group E8–E11 — Passphrase validation (envelope-based, 4 tests)
  *
  * Usage:
  *   node test/export_passphrase_validation_test.mjs
@@ -26,20 +30,18 @@
 
 import { createHash } from 'crypto';
 import { TestHelpers } from './test_helpers.mjs';
-import { jsonSort } from '../src/ledger/utils.js';
 
 const t = new TestHelpers();
 
-// ── Import module under test (DOES NOT EXIST YET — RED phase) ────────
+// ── Import module under test ────────────────────────────────────────
 let exportWithAuth;
 try {
   const mod = await import('../src/services/export_auth.js');
   exportWithAuth = mod.exportWithAuth;
 } catch (err) {
-  // RED phase: module doesn't exist → exportWithAuth stays undefined
+  // module missing (RED phase)
 }
 
-// Also import the real exportLedgerFull for integration tests
 let exportLedgerFull;
 try {
   exportLedgerFull = (await import('../src/services/ledger_export.js')).exportLedgerFull;
@@ -51,7 +53,6 @@ try {
 // Constants
 // ══════════════════════════════════════════════════════════════════════
 
-const STORED_SEED_KEY = 'phpoc_seed';
 const ENTRIES_KEY = 'entries';
 const PBKDF2_ITERATIONS = 600000;
 
@@ -60,64 +61,23 @@ const WRONG_PASSPHRASE = 'wrong-passphrase-garbage';
 const SEED = 'bXlTZWVkOTk5OW15U2VlZDk5OTlteVNlZWQ5OTk5bXlTZWVkOTk5OQ==';
 
 // ══════════════════════════════════════════════════════════════════════
-// Mock Crypto — tracks authenticate() calls and MK state
+// Mock Crypto — keyed seed-envelope crypto + MK-state tracking
 // ══════════════════════════════════════════════════════════════════════
 
 class MockCrypto {
   constructor() {
     /** @type {string|null} Cached master key (simulates login caching) */
     this._mk = null;
-    /** @type {number} How many times authenticate() was called */
-    this._authCalls = 0;
-    /** @type {string[]} Passphrases passed to authenticate() */
-    this._authPassphrases = [];
     /** @type {number} How many times setMasterKey() was called */
     this._setMkCalls = 0;
-    /** @type {string|null} The correct derived key for CORRECT_PASSPHRASE + SEED */
-    this._correctDerivedKey = null;
-    /** If true, authenticate() throws for wrong passphrase */
-    this._authThrows = true;
+    /** @type {string[]} Seeds passed to deriveMasterKey() (proves seed was recovered) */
+    this._deriveMkSeeds = [];
   }
 
-  getMasterKey() {
-    return this._mk;
-  }
-
-  setMasterKey(hex) {
-    this._mk = hex;
-    this._setMkCalls++;
-  }
-
-  hasMasterKey() {
-    return this._mk !== null;
-  }
-
-  clearMasterKey() {
-    this._mk = null;
-  }
-
-  /**
-   * Simulates PBKDF2-based authentication.
-   * Correct passphrase + seed → deterministic MK.
-   * Wrong passphrase → throws (when _authThrows is true).
-   */
-  authenticate(passphrase, seed, iterations) {
-    this._authCalls++;
-    this._authPassphrases.push(passphrase);
-
-    if (this._authThrows && passphrase !== CORRECT_PASSPHRASE) {
-      throw new Error('Authentication failed: incorrect passphrase or seed');
-    }
-
-    // Return a key for any passphrase (non-throwing) or correct passphrase
-    const derived = createHash('sha256')
-      .update((seed || 'noseed') + ':' + passphrase)
-      .digest('hex');
-    if (seed === SEED) {
-      this._correctDerivedKey = derived;
-    }
-    return derived;
-  }
+  getMasterKey() { return this._mk; }
+  setMasterKey(hex) { this._mk = hex; this._setMkCalls++; }
+  hasMasterKey() { return this._mk !== null; }
+  clearMasterKey() { this._mk = null; }
 
   sha256(data) {
     return createHash('sha256').update(data, 'utf-8').digest('hex');
@@ -133,13 +93,32 @@ class MockCrypto {
     return this.seal(data, masterKeyHex) === sealHex;
   }
 
-  // Phase 6 P1 Step 1: PBKDF2 passphrase → PDK (for hash validation)
+  // ── SR-03 keyed seed-envelope crypto (deterministic, fail-closed) ──
+  derivePdkSalt(identityPubKeyHex) {
+    if (typeof identityPubKeyHex !== 'string' || !identityPubKeyHex.trim()) {
+      throw new Error('identity_pub_key is required for per-user salt derivation.');
+    }
+    return this.sha256(identityPubKeyHex.trim()).substring(0, 32);
+  }
+  derivePdkWithSalt(passphrase, saltHex, iterations) {
+    return this.sha256(`pdk-salt:${passphrase}:${saltHex}:${iterations}`);
+  }
   derivePdk(passphrase, iterations) {
-    // Mimics real WASM: PBKDF2(passphrase, "session-salt", iterations, 32)
-    // Not dependent on seed — hash:" is added downstream by the caller.
-    return createHash('sha256')
-      .update(`pdk:${passphrase}:${iterations}`)
-      .digest('hex');
+    return this.sha256(`pdk-fixed:${passphrase}:${iterations}`);
+  }
+  deriveMasterKey(seed) {
+    this._deriveMkSeeds.push(seed);
+    return this.sha256(`mk:${seed}`);
+  }
+  encrypt(plaintext, keyHex) {
+    return `kenc:${this.sha256(keyHex)}:${plaintext}`;
+  }
+  decrypt(ciphertextHex, keyHex) {
+    const prefix = `kenc:${this.sha256(keyHex)}:`;
+    if (typeof ciphertextHex !== 'string' || !ciphertextHex.startsWith(prefix)) {
+      throw new Error('decrypt: auth tag mismatch');
+    }
+    return ciphertextHex.slice(prefix.length);
   }
 }
 
@@ -152,29 +131,12 @@ class MockStorage {
     this._store = new Map();
   }
 
-  async get(key) {
-    return this._store.get(key);
-  }
+  async get(key) { return this._store.get(key); }
+  async set(key, val) { this._store.set(key, val); }
+  async delete(key) { this._store.delete(key); }
 
-  async set(key, val) {
-    this._store.set(key, val);
-  }
-
-  async delete(key) {
-    this._store.delete(key);
-  }
-
-  seed(seedValue) {
-    this._store.set(STORED_SEED_KEY, seedValue);
-  }
-
-  entries(entriesArray) {
-    this._store.set(ENTRIES_KEY, entriesArray);
-  }
-
-  blocks(blocksArray) {
-    this._store.set('ledger:blocks', blocksArray);
-  }
+  entries(entriesArray) { this._store.set(ENTRIES_KEY, entriesArray); }
+  blocks(blocksArray) { this._store.set('ledger:blocks', blocksArray); }
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -182,17 +144,9 @@ class MockStorage {
 // ══════════════════════════════════════════════════════════════════════
 
 class MockSync {
-  constructor(entries = []) {
-    this._entries = entries;
-  }
-
-  async readEntries() {
-    return this._entries;
-  }
-
-  setEntries(entries) {
-    this._entries = entries;
-  }
+  constructor(entries = []) { this._entries = entries; }
+  async readEntries() { return this._entries; }
+  setEntries(entries) { this._entries = entries; }
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -215,37 +169,59 @@ const SAMPLE_STAGING = [
   },
 ];
 
-const SAMPLE_BLOCKS = [
-  {
+const SAMPLE_DAY_BLOCK = {
+  type: 'day',
+  day_index: 1,
+  date: '2026-06-20',
+  prev_hash: 'bf4c2e72d4f4b9261c12753ea6a6ed3ea8be8aab8aa74d415ff74da8349caeb3',
+  entries: [
+    {
+      hash: 'd1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1',
+      data: {
+        title: 'Completed Task',
+        duration: 1800000,
+        is_active: false,
+        startTime_enc: 'enc-start-1',
+        endTime_enc: 'enc-end-1',
+        metadata_enc: 'enc-meta-1',
+      },
+    },
+  ],
+  day_hash: 'd4yh4sh11111111111111111111111111111111111111111111111111111111',
+};
+
+/**
+ * Build a genesis block whose identity.recovery_seed_enc holds `seed`
+ * encrypted under CORRECT_PASSPHRASE. When `seed` is null, the envelope is
+ * omitted (simulates a missing seed / legacy raw-seed ledger).
+ */
+function buildGenesisBlock(seed) {
+  const crypto = new MockCrypto();
+  const identity = { username: 'tester', email: 'test@example.com' };
+  if (seed !== null && seed !== undefined) {
+    const pubKey = crypto.sha256('identity-secret').substring(0, 64);
+    const pdk = crypto.derivePdkWithSalt(
+      CORRECT_PASSPHRASE,
+      crypto.derivePdkSalt(pubKey),
+      PBKDF2_ITERATIONS,
+    );
+    identity.identity_pub_key = pubKey;
+    identity.recovery_seed_enc = crypto.encrypt(seed, pdk);
+  }
+  return {
     type: 'genesis',
     day_index: 0,
     date: '2026-06-20',
-    identity: { username: 'tester', email: 'test@example.com' },
+    identity,
     prev_hash: '0'.repeat(64),
     entries: [],
     day_hash: 'bf4c2e72d4f4b9261c12753ea6a6ed3ea8be8aab8aa74d415ff74da8349caeb3',
-  },
-  {
-    type: 'day',
-    day_index: 1,
-    date: '2026-06-20',
-    prev_hash: 'bf4c2e72d4f4b9261c12753ea6a6ed3ea8be8aab8aa74d415ff74da8349caeb3',
-    entries: [
-      {
-        hash: 'd1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1',
-        data: {
-          title: 'Completed Task',
-          duration: 1800000,
-          is_active: false,
-          startTime_enc: 'enc-start-1',
-          endTime_enc: 'enc-end-1',
-          metadata_enc: 'enc-meta-1',
-        },
-      },
-    ],
-    day_hash: 'd4yh4sh11111111111111111111111111111111111111111111111111111111',
-  },
-];
+  };
+}
+
+function makeSampleBlocks(seed = SEED) {
+  return [buildGenesisBlock(seed), SAMPLE_DAY_BLOCK];
+}
 
 // ══════════════════════════════════════════════════════════════════════
 // Helper: build services object for exportWithAuth()
@@ -256,24 +232,22 @@ function buildServices(opts = {}) {
     cachedMK = null,
     seed = SEED,
     entries = SAMPLE_STAGING,
-    blocks = SAMPLE_BLOCKS,
-    authThrows = true,
+    blocks = null,
   } = opts;
 
   const crypto = new MockCrypto();
   if (cachedMK) {
     crypto.setMasterKey(cachedMK);
   }
-  crypto._authThrows = authThrows;
 
   const storage = new MockStorage();
-  if (seed !== undefined && seed !== null) storage.seed(seed);
   storage.entries(entries);
-  storage.blocks(blocks);
+  const resolvedBlocks = blocks || makeSampleBlocks(seed);
+  storage.blocks(resolvedBlocks);
 
   const sync = new MockSync(entries);
 
-  return { crypto, storage, sync };
+  return { crypto, storage, sync, blocks: resolvedBlocks };
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -288,13 +262,18 @@ async function callExportWithAuth(opts = {}) {
     cachedMK = null,
     seed = SEED,
     entries = SAMPLE_STAGING,
-    blocks = SAMPLE_BLOCKS,
-    authThrows = true,
+    blocks = null,
   } = opts;
 
-  const { crypto, storage } = buildServices({ cachedMK, seed, entries, blocks, authThrows });
+  const svc = buildServices({ cachedMK, seed, entries, blocks });
 
-  return exportWithAuth({ crypto, storage, passphrase, entries, blocks });
+  return exportWithAuth({
+    crypto: svc.crypto,
+    storage: svc.storage,
+    passphrase,
+    entries,
+    blocks: svc.blocks,
+  });
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -303,18 +282,15 @@ async function callExportWithAuth(opts = {}) {
 
 console.log('\n=== Group A — Cached Master Key Bypass ===');
 
-console.log('\n  — A1: Wrong passphrase rejected when MK is cached —');
+// A1: Wrong passphrase rejected when MK is cached
 {
-  const { crypto, storage } = buildServices({
+  const { crypto, storage, blocks } = buildServices({
     cachedMK: 'cafebabe' + 'f'.repeat(56),
   });
 
   if (typeof exportWithAuth === 'function') {
     try {
-      await exportWithAuth({
-        crypto, storage, passphrase: WRONG_PASSPHRASE, entries: SAMPLE_STAGING, blocks: SAMPLE_BLOCKS,
-        
-      });
+      await exportWithAuth({ crypto, storage, passphrase: WRONG_PASSPHRASE, entries: SAMPLE_STAGING, blocks });
       t.assert(false, 'A1: wrong passphrase with cached MK → should throw');
     } catch (err) {
       t.assert(true, 'A1: wrong passphrase with cached MK → throws');
@@ -324,17 +300,12 @@ console.log('\n  — A1: Wrong passphrase rejected when MK is cached —');
   }
 }
 
-console.log('\n  — A2: Error message includes auth-related keyword —');
+// A2: Error message includes auth-related keyword
 {
   if (typeof exportWithAuth === 'function') {
     try {
-      const { crypto, storage } = buildServices({
-        cachedMK: 'cafebabe' + 'f'.repeat(56),
-      });
-      await exportWithAuth({
-        crypto, storage, passphrase: WRONG_PASSPHRASE, entries: SAMPLE_STAGING, blocks: SAMPLE_BLOCKS,
-        
-      });
+      const { crypto, storage, blocks } = buildServices({ cachedMK: 'cafebabe' + 'f'.repeat(56) });
+      await exportWithAuth({ crypto, storage, passphrase: WRONG_PASSPHRASE, entries: SAMPLE_STAGING, blocks });
       t.assert(false, 'A2: should have thrown');
     } catch (err) {
       const msg = (err.message || '').toLowerCase();
@@ -350,7 +321,7 @@ console.log('\n  — A2: Error message includes auth-related keyword —');
   }
 }
 
-console.log('\n  — A3: Correct passphrase succeeds when MK is cached —');
+// A3: Correct passphrase succeeds when MK is cached
 {
   if (typeof exportWithAuth === 'function') {
     try {
@@ -368,25 +339,22 @@ console.log('\n  — A3: Correct passphrase succeeds when MK is cached —');
   }
 }
 
-console.log('\n  — A4: authenticate() called even when getMasterKey() is non-null —');
+// A4: seed re-derived (deriveMasterKey called) even when getMasterKey() is non-null
 {
-  const { crypto, storage } = buildServices({
+  const { crypto, storage, blocks } = buildServices({
     cachedMK: 'cafebabe' + 'f'.repeat(56),
   });
 
   if (typeof exportWithAuth === 'function') {
-    await exportWithAuth({
-      crypto, storage, passphrase: CORRECT_PASSPHRASE, entries: SAMPLE_STAGING, blocks: SAMPLE_BLOCKS,
-      
-    });
-    t.assert(crypto._authCalls >= 1,
-      'A4: authenticate() was called (cached MK was NOT used to skip auth)');
+    await exportWithAuth({ crypto, storage, passphrase: CORRECT_PASSPHRASE, entries: SAMPLE_STAGING, blocks });
+    t.assert(crypto._deriveMkSeeds.length >= 1,
+      'A4: deriveMasterKey() was called (cached MK was NOT used to skip passphrase validation)');
   } else {
-    t.assert(false, 'A4: authenticate() was called');
+    t.assert(false, 'A4: deriveMasterKey() was called');
   }
 }
 
-console.log('\n  — A5: Export with correct passphrase produces seal-verifiable blob —');
+// A5: Export with correct passphrase produces seal-verifiable blob
 {
   if (typeof exportWithAuth === 'function') {
     try {
@@ -410,7 +378,7 @@ console.log('\n  — A5: Export with correct passphrase produces seal-verifiable
   }
 }
 
-console.log('\n  — A6: Empty passphrase rejected even with cached MK —');
+// A6: Empty passphrase rejected even with cached MK
 {
   if (typeof exportWithAuth === 'function') {
     try {
@@ -424,14 +392,13 @@ console.log('\n  — A6: Empty passphrase rejected even with cached MK —');
   }
 }
 
-console.log('\n  — A7: Wrong passphrase does NOT produce a downloadable blob —');
+// A7: Wrong passphrase does NOT produce a downloadable blob
 {
   if (typeof exportWithAuth === 'function') {
     try {
       await callExportWithAuth({ passphrase: WRONG_PASSPHRASE });
       t.assert(false, 'A7: wrong passphrase → should throw, no blob produced');
     } catch (err) {
-      // Expected: no blob was generated
       t.assert(true, 'A7: wrong passphrase → throws (no blob)');
     }
   } else {
@@ -445,17 +412,14 @@ console.log('\n  — A7: Wrong passphrase does NOT produce a downloadable blob �
 
 console.log('\n=== Group B — Cold-Start Auth (no cached MK) ===');
 
-console.log('\n  — B1: Wrong passphrase rejected in cold start —');
+// B1: Wrong passphrase rejected in cold start
 {
-  const { crypto, storage } = buildServices({ cachedMK: null });
+  const { crypto, storage, blocks } = buildServices({ cachedMK: null });
   t.assertEq(crypto.getMasterKey(), null, 'B1.1: precondition — MK is null');
 
   if (typeof exportWithAuth === 'function') {
     try {
-      await exportWithAuth({
-        crypto, storage, passphrase: WRONG_PASSPHRASE, entries: SAMPLE_STAGING, blocks: SAMPLE_BLOCKS,
-        
-      });
+      await exportWithAuth({ crypto, storage, passphrase: WRONG_PASSPHRASE, entries: SAMPLE_STAGING, blocks });
       t.assert(false, 'B1.2: wrong passphrase in cold start → should throw');
     } catch (err) {
       t.assert(true, 'B1.2: wrong passphrase in cold start → throws');
@@ -465,14 +429,11 @@ console.log('\n  — B1: Wrong passphrase rejected in cold start —');
   }
 }
 
-console.log('\n  — B2: Correct passphrase succeeds in cold start —');
+// B2: Correct passphrase succeeds in cold start
 {
   if (typeof exportWithAuth === 'function') {
     try {
-      const result = await callExportWithAuth({
-        passphrase: CORRECT_PASSPHRASE,
-        cachedMK: null,
-      });
+      const result = await callExportWithAuth({ passphrase: CORRECT_PASSPHRASE, cachedMK: null });
       t.assert(result && result.blob instanceof Blob,
         'B2: correct passphrase in cold start → returns blob');
     } catch (err) {
@@ -483,31 +444,24 @@ console.log('\n  — B2: Correct passphrase succeeds in cold start —');
   }
 }
 
-console.log('\n  — B3: authenticate() is called in cold start —');
+// B3: seed re-derived (deriveMasterKey called) in cold start
 {
-  const { crypto, storage } = buildServices({ cachedMK: null });
+  const { crypto, storage, blocks } = buildServices({ cachedMK: null });
 
   if (typeof exportWithAuth === 'function') {
-    await exportWithAuth({
-      crypto, storage, passphrase: CORRECT_PASSPHRASE, entries: SAMPLE_STAGING, blocks: SAMPLE_BLOCKS,
-      
-    });
-    t.assert(crypto._authCalls >= 1, 'B3: authenticate() was called in cold start');
+    await exportWithAuth({ crypto, storage, passphrase: CORRECT_PASSPHRASE, entries: SAMPLE_STAGING, blocks });
+    t.assert(crypto._deriveMkSeeds.length >= 1, 'B3: deriveMasterKey() was called in cold start');
   } else {
-    t.assert(false, 'B3: authenticate() was called in cold start');
+    t.assert(false, 'B3: deriveMasterKey() was called in cold start');
   }
 }
 
-console.log('\n  — B4: MK is NOT cached after successful cold-start export —');
+// B4: MK is NOT cached after successful cold-start export
 {
-  const { crypto, storage } = buildServices({ cachedMK: null });
+  const { crypto, storage, blocks } = buildServices({ cachedMK: null });
 
   if (typeof exportWithAuth === 'function') {
-    await exportWithAuth({
-      crypto, storage, passphrase: CORRECT_PASSPHRASE, entries: SAMPLE_STAGING, blocks: SAMPLE_BLOCKS,
-      
-    });
-    // The export should NOT set the cached MK — it's a temporary auth
+    await exportWithAuth({ crypto, storage, passphrase: CORRECT_PASSPHRASE, entries: SAMPLE_STAGING, blocks });
     t.assertEq(crypto._setMkCalls, 0,
       'B4: setMasterKey() was NOT called (export uses temp auth key, not cached)');
   } else {
@@ -521,17 +475,14 @@ console.log('\n  — B4: MK is NOT cached after successful cold-start export —
 
 console.log('\n=== Group C — Master Key Cache Safety ===');
 
-console.log('\n  — C1: Cached MK is NOT overwritten after failed export —');
+// C1: Cached MK is NOT overwritten after failed export
 {
   const cachedValue = 'cafebabe' + 'f'.repeat(56);
-  const { crypto, storage } = buildServices({ cachedMK: cachedValue });
+  const { crypto, storage, blocks } = buildServices({ cachedMK: cachedValue });
 
   if (typeof exportWithAuth === 'function') {
     try {
-      await exportWithAuth({
-        crypto, storage, passphrase: WRONG_PASSPHRASE, entries: SAMPLE_STAGING, blocks: SAMPLE_BLOCKS,
-        
-      });
+      await exportWithAuth({ crypto, storage, passphrase: WRONG_PASSPHRASE, entries: SAMPLE_STAGING, blocks });
     } catch {
       // Expected
     }
@@ -542,18 +493,15 @@ console.log('\n  — C1: Cached MK is NOT overwritten after failed export —');
   }
 }
 
-console.log('\n  — C2: getMasterKey() returns same value before and after failed export —');
+// C2: getMasterKey() returns same value before and after failed export
 {
   const cachedValue = 'cafebabe' + 'f'.repeat(56);
-  const { crypto, storage } = buildServices({ cachedMK: cachedValue });
+  const { crypto, storage, blocks } = buildServices({ cachedMK: cachedValue });
   const before = crypto.getMasterKey();
 
   if (typeof exportWithAuth === 'function') {
     try {
-      await exportWithAuth({
-        crypto, storage, passphrase: WRONG_PASSPHRASE, entries: SAMPLE_STAGING, blocks: SAMPLE_BLOCKS,
-        
-      });
+      await exportWithAuth({ crypto, storage, passphrase: WRONG_PASSPHRASE, entries: SAMPLE_STAGING, blocks });
     } catch {
       // Expected
     }
@@ -564,16 +512,13 @@ console.log('\n  — C2: getMasterKey() returns same value before and after fail
   }
 }
 
-console.log('\n  — C3: Cached MK preserved after successful export —');
+// C3: Cached MK preserved after successful export
 {
   const cachedValue = 'cafebabe' + 'f'.repeat(56);
-  const { crypto, storage } = buildServices({ cachedMK: cachedValue });
+  const { crypto, storage, blocks } = buildServices({ cachedMK: cachedValue });
 
   if (typeof exportWithAuth === 'function') {
-    await exportWithAuth({
-      crypto, storage, passphrase: CORRECT_PASSPHRASE, entries: SAMPLE_STAGING, blocks: SAMPLE_BLOCKS,
-      
-    });
+    await exportWithAuth({ crypto, storage, passphrase: CORRECT_PASSPHRASE, entries: SAMPLE_STAGING, blocks });
     t.assertEq(crypto.getMasterKey(), cachedValue,
       'C3: cached MK preserved after successful export');
   } else {
@@ -581,24 +526,17 @@ console.log('\n  — C3: Cached MK preserved after successful export —');
   }
 }
 
-console.log('\n  — C4: exportWithAuth never calls setMasterKey() —');
+// C4: exportWithAuth never calls setMasterKey()
 {
-  // Use MockCrypto directly (not buildServices) so setup doesn't
-  // increment _setMkCalls via the cached MK setter.
   const crypto = new MockCrypto();
   crypto._mk = 'somekey'; // set cached MK without calling setMasterKey()
-  crypto._authThrows = true;
 
   const storage = new MockStorage();
-  storage.seed(SEED);
   storage.entries(SAMPLE_STAGING);
-  storage.blocks(SAMPLE_BLOCKS);
+  storage.blocks(makeSampleBlocks(SEED));
 
   if (typeof exportWithAuth === 'function') {
-    await exportWithAuth({
-      crypto, storage, passphrase: CORRECT_PASSPHRASE, entries: SAMPLE_STAGING, blocks: SAMPLE_BLOCKS,
-      
-    });
+    await exportWithAuth({ crypto, storage, passphrase: CORRECT_PASSPHRASE, entries: SAMPLE_STAGING, blocks: makeSampleBlocks(SEED) });
     t.assertEq(crypto._setMkCalls, 0,
       'C4: setMasterKey() was never called (temp auth, no cache pollution)');
   } else {
@@ -606,7 +544,7 @@ console.log('\n  — C4: exportWithAuth never calls setMasterKey() —');
   }
 }
 
-console.log('\n  — C5: Repeated exports produce identical seals —');
+// C5: Repeated exports produce identical seals
 {
   if (typeof exportWithAuth === 'function') {
     try {
@@ -616,7 +554,6 @@ console.log('\n  — C5: Repeated exports produce identical seals —');
       const t1 = JSON.parse(await r1.blob.text());
       const t2 = JSON.parse(await r2.blob.text());
 
-      // exported_at will differ, but seal should be identical (seal excludes exported_at)
       t.assertEq(t1.seal, t2.seal,
         'C5: same data + same passphrase → identical seal');
     } catch (err) {
@@ -633,7 +570,7 @@ console.log('\n  — C5: Repeated exports produce identical seals —');
 
 console.log('\n=== Group D — Error Messaging & UX Flow ===');
 
-console.log('\n  — D1: Error message is human-readable, not a stack trace —');
+// D1: Error message is human-readable, not a stack trace
 {
   if (typeof exportWithAuth === 'function') {
     try {
@@ -641,7 +578,6 @@ console.log('\n  — D1: Error message is human-readable, not a stack trace —'
       t.assert(false, 'D1: should have thrown');
     } catch (err) {
       const msg = err.message || '';
-      // A human-readable message is short, not a stack trace
       t.assert(msg.indexOf('\n') === -1 || msg.length < 200,
         'D1.1: error is single-line or short (not a stack trace)');
       t.assert(msg.length > 0 && msg.length < 500,
@@ -653,10 +589,9 @@ console.log('\n  — D1: Error message is human-readable, not a stack trace —'
   }
 }
 
-console.log('\n  — D2: Wrong passphrase error is distinguishable from other errors —');
+// D2: Wrong passphrase error is distinguishable from other errors
 {
   if (typeof exportWithAuth === 'function') {
-    // Wrong passphrase error
     let authErrorMsg = '';
     try {
       await callExportWithAuth({ passphrase: WRONG_PASSPHRASE });
@@ -664,14 +599,9 @@ console.log('\n  — D2: Wrong passphrase error is distinguishable from other er
       authErrorMsg = (err.message || '').toLowerCase();
     }
 
-    // No data error (should be a different message)
     let noDataErrorMsg = '';
     try {
-      await callExportWithAuth({
-        passphrase: CORRECT_PASSPHRASE,
-        entries: [],
-        blocks: [],
-      });
+      await callExportWithAuth({ passphrase: CORRECT_PASSPHRASE, entries: [], blocks: [] });
     } catch (err) {
       noDataErrorMsg = (err.message || '').toLowerCase();
     }
@@ -683,17 +613,15 @@ console.log('\n  — D2: Wrong passphrase error is distinguishable from other er
   }
 }
 
-console.log('\n  — D3: Correct retry after wrong passphrase works —');
+// D3: Correct retry after wrong passphrase works
 {
   if (typeof exportWithAuth === 'function') {
-    // First attempt: wrong passphrase
     try {
       await callExportWithAuth({ passphrase: WRONG_PASSPHRASE });
     } catch {
       // Expected
     }
 
-    // Second attempt: correct passphrase (same services — simulates retry)
     try {
       const result = await callExportWithAuth({ passphrase: CORRECT_PASSPHRASE });
       t.assert(result && result.blob instanceof Blob,
@@ -706,15 +634,12 @@ console.log('\n  — D3: Correct retry after wrong passphrase works —');
   }
 }
 
-console.log('\n  — D4: No seed stored produces a distinct error —');
+// D4: No seed envelope produces a distinct error
 {
   if (typeof exportWithAuth === 'function') {
-    const { crypto, storage } = buildServices({ seed: null });
+    const { crypto, storage, blocks } = buildServices({ seed: null });
     try {
-      await exportWithAuth({
-        crypto, storage, passphrase: CORRECT_PASSPHRASE, entries: SAMPLE_STAGING, blocks: SAMPLE_BLOCKS,
-        
-      });
+      await exportWithAuth({ crypto, storage, passphrase: CORRECT_PASSPHRASE, entries: SAMPLE_STAGING, blocks });
       t.assert(false, 'D4: no seed → should throw');
     } catch (err) {
       const msg = (err.message || '').toLowerCase();
@@ -726,19 +651,15 @@ console.log('\n  — D4: No seed stored produces a distinct error —');
   }
 }
 
-console.log('\n  — D5: No-seed error takes priority over passphrase error —');
+// D5: No-seed error takes priority over passphrase error
 {
   if (typeof exportWithAuth === 'function') {
-    const { crypto, storage } = buildServices({ seed: null });
+    const { crypto, storage, blocks } = buildServices({ seed: null });
     try {
-      await exportWithAuth({
-        crypto, storage, passphrase: WRONG_PASSPHRASE, entries: SAMPLE_STAGING, blocks: SAMPLE_BLOCKS,
-        
-      });
+      await exportWithAuth({ crypto, storage, passphrase: WRONG_PASSPHRASE, entries: SAMPLE_STAGING, blocks });
       t.assert(false, 'D5: should throw');
     } catch (err) {
       const msg = (err.message || '').toLowerCase();
-      // No seed is a precondition — should fail before passphrase validation
       t.assert(msg.includes('seed') || msg.includes('recovery'),
         'D5: no-seed error fires before passphrase validation');
     }
@@ -753,15 +674,11 @@ console.log('\n  — D5: No-seed error takes priority over passphrase error —'
 
 console.log('\n=== Group E — Integration & Regression ===');
 
-console.log('\n  — E1: Empty data → "No data to export" error —');
+// E1: Empty data → "No data to export" error
 {
   if (typeof exportWithAuth === 'function') {
     try {
-      await callExportWithAuth({
-        passphrase: CORRECT_PASSPHRASE,
-        entries: [],
-        blocks: [],
-      });
+      await callExportWithAuth({ passphrase: CORRECT_PASSPHRASE, entries: [], blocks: [] });
       t.assert(false, 'E1: empty data → should throw');
     } catch (err) {
       const msg = (err.message || '').toLowerCase();
@@ -775,22 +692,19 @@ console.log('\n  — E1: Empty data → "No data to export" error —');
   }
 }
 
-console.log('\n  — E2: Export uses correct derived key (not cached MK) —');
+// E2: Export uses correct derived key (not cached MK)
 {
   const cachedValue = 'cafebabe' + 'f'.repeat(56);
-  const { crypto, storage } = buildServices({ cachedMK: cachedValue });
+  const { crypto, storage, blocks } = buildServices({ cachedMK: cachedValue });
 
   if (typeof exportWithAuth === 'function') {
     const result = await exportWithAuth({
-      crypto, storage, passphrase: CORRECT_PASSPHRASE,
-      entries: SAMPLE_STAGING, blocks: SAMPLE_BLOCKS,
+      crypto, storage, passphrase: CORRECT_PASSPHRASE, entries: SAMPLE_STAGING, blocks,
     });
 
-    // Verify: authenticate() was called (not skipped via cached MK)
-    t.assert(crypto._authCalls >= 1,
-      'E2.1: authenticate() was called (derived key, not cached MK)');
+    t.assert(crypto._deriveMkSeeds.length >= 1,
+      'E2.1: deriveMasterKey() was called (derived key, not cached MK)');
 
-    // Verify: export produced valid blob with a seal
     t.assert(result && result.blob instanceof Blob,
       'E2.2: export produced a valid blob');
 
@@ -799,13 +713,13 @@ console.log('\n  — E2: Export uses correct derived key (not cached MK) —');
     t.assert(typeof parsed.seal === 'string' && parsed.seal.length === 64,
       'E2.3: seal is valid 64-char hex (freshly derived key was used)');
   } else {
-    t.assert(false, 'E2.1: authenticate() was called');
+    t.assert(false, 'E2.1: deriveMasterKey() was called');
     t.assert(false, 'E2.2: export produced a valid blob');
     t.assert(false, 'E2.3: seal is valid 64-char hex');
   }
 }
 
-console.log('\n  — E3: Export result is valid v2 format JSON —');
+// E3: Export result is valid v2 format JSON
 {
   if (typeof exportWithAuth === 'function') {
     try {
@@ -831,29 +745,19 @@ console.log('\n  — E3: Export result is valid v2 format JSON —');
   }
 }
 
-console.log('\n  — E4: exportLedgerFull is called (integration with real export module) —');
+// E4: exportLedgerFull is called (integration with real export module)
 {
   if (typeof exportWithAuth === 'function' && typeof exportLedgerFull === 'function') {
     try {
       const { crypto, storage } = buildServices({});
-      const correctKey = crypto._correctDerivedKey
-        || crypto.authenticate(CORRECT_PASSPHRASE, SEED, PBKDF2_ITERATIONS);
+      const blocks = makeSampleBlocks(SEED);
+      const correctKey = crypto.deriveMasterKey(SEED);
 
-      const result = await exportWithAuth({
-        crypto, storage, passphrase: CORRECT_PASSPHRASE,
-        blocks: SAMPLE_BLOCKS,
-      });
+      const result = await exportWithAuth({ crypto, storage, passphrase: CORRECT_PASSPHRASE, blocks });
 
-      // The blob from exportWithAuth should match what exportLedgerFull produces
-      // with the same (correctly derived) key (D11: v2 export is ledger-only)
-      const expectedBlob = await exportLedgerFull(
-        SAMPLE_BLOCKS, crypto, correctKey
-      );
-      const expectedText = await expectedBlob.text();
-      const actualText = await result.blob.text();
-
-      const expectedParsed = JSON.parse(expectedText);
-      const actualParsed = JSON.parse(actualText);
+      const expectedBlob = await exportLedgerFull(blocks, crypto, correctKey);
+      const expectedParsed = JSON.parse(await expectedBlob.text());
+      const actualParsed = JSON.parse(await result.blob.text());
 
       t.assertEq(expectedParsed.seal, actualParsed.seal,
         'E4: exportWithAuth seal matches direct exportLedgerFull call');
@@ -867,72 +771,56 @@ console.log('\n  — E4: exportLedgerFull is called (integration with real expor
   }
 }
 
-console.log('\n  — E5: Seed is read from storage (not hardcoded in function) —');
+// E5: Seed is recovered from the genesis envelope (not hardcoded)
 {
-  // Use a custom seed to verify the function reads from storage
   const CUSTOM_SEED = 'CustomSeedValue12345abcdefghij==';
 
   if (typeof exportWithAuth === 'function') {
     const { crypto, storage } = buildServices({ seed: CUSTOM_SEED });
+    const blocks = makeSampleBlocks(CUSTOM_SEED);
 
-    try {
-      await exportWithAuth({
-        crypto, storage, passphrase: CORRECT_PASSPHRASE,
-        entries: SAMPLE_STAGING, blocks: SAMPLE_BLOCKS,
-      });
-    } catch (err) {
-      // Expected: seal verification fails because genesis day_hash was
-      // computed for the standard seed, not the custom seed.
-      // But authenticate() was still called with the stored seed.
-    }
+    await exportWithAuth({
+      crypto, storage, passphrase: CORRECT_PASSPHRASE, entries: SAMPLE_STAGING, blocks,
+    });
 
-    // authenticate() was called — verify the seed matches what we put in storage
-    t.assert(crypto._authCalls >= 1, 'E5: authenticate() called with stored seed');
+    t.assert(crypto._deriveMkSeeds.includes(CUSTOM_SEED),
+      'E5: deriveMasterKey() was called with the seed recovered from the envelope');
   } else {
-    t.assert(false, 'E5: authenticate() called with stored seed');
+    t.assert(false, 'E5: deriveMasterKey() called with recovered seed');
   }
 }
 
-console.log('\n  — E6: No fallback to cached MK when authenticate() throws —');
+// E6: No fallback to cached MK when seed recovery fails (wrong passphrase)
 {
   const cachedMK = 'cafebabe' + 'f'.repeat(56);
 
   if (typeof exportWithAuth === 'function') {
-    // authThrows=false + WRONG_PASSPHRASE → authenticate returns null
-    // This simulates a crypto service that fails key derivation silently
-    const { crypto, storage } = buildServices({ cachedMK, authThrows: false });
+    const { crypto, storage, blocks } = buildServices({ cachedMK });
 
     try {
-      await exportWithAuth({
-        crypto, storage, passphrase: WRONG_PASSPHRASE,
-        entries: SAMPLE_STAGING, blocks: SAMPLE_BLOCKS,
-      });
-      // If we get here, the null auth result wasn't caught — bad
-      t.assert(false, 'E6: should NOT proceed with null derived key');
+      await exportWithAuth({ crypto, storage, passphrase: WRONG_PASSPHRASE, entries: SAMPLE_STAGING, blocks });
+      t.assert(false, 'E6: should NOT proceed with cached MK on wrong passphrase');
     } catch (err) {
-      // Export rejected because auth returned null — correct behavior
-      t.assert(true, 'E6: null auth result → export rejected (no cached MK fallback)');
+      t.assert(true, 'E6: wrong passphrase → export rejected (no cached MK fallback)');
     }
   } else {
-    t.assert(false, 'E6: null auth result → export rejected');
+    t.assert(false, 'E6: wrong passphrase → export rejected');
   }
 }
 
-console.log('\n  — E7: Exported blob filename convention preserved —');
+// E7: Exported blob filename convention preserved
 {
   if (typeof exportWithAuth === 'function') {
     try {
       const result = await callExportWithAuth({ passphrase: CORRECT_PASSPHRASE });
-      // The function may return a suggested filename
       if (result.filename) {
         t.assert(
           result.filename.includes('ph-ledger') || result.filename.includes('.json'),
           'E7.1: suggested filename follows ph-ledger convention'
         );
       }
-      // At minimum, the blob is valid JSON
       const text = await result.blob.text();
-      JSON.parse(text); // shouldn't throw
+      JSON.parse(text);
       t.assert(true, 'E7.2: blob is valid JSON');
     } catch (err) {
       t.assert(false, `E7: export should succeed: ${err.message}`);
@@ -944,28 +832,18 @@ console.log('\n  — E7: Exported blob filename convention preserved —');
 }
 
 // ══════════════════════════════════════════════════════════════════════
-// Group E8–E11 — Passphrase Hash Validation (Phase 6 P1 Step 1)
+// Group E8–E11 — Passphrase Validation (envelope-based, SR-03)
 // ══════════════════════════════════════════════════════════════════════
 
-console.log('\n=== Group E8–E11 — Passphrase Hash Validation ===');
+console.log('\n=== Group E8–E11 — Passphrase Validation (envelope) ===');
 
-console.log('\n  — E8: Correct passphrase passes hash validation —');
+// E8: Correct passphrase decrypts the envelope → export succeeds
 {
   if (typeof exportWithAuth === 'function') {
-    // authThrows: false — authenticate mock returns key for any passphrase
-    // so the hash check (not authenticate) controls pass/fail.
-    const { crypto, storage } = buildServices({ cachedMK: null, authThrows: false });
-    // Pre-store the passphrase hash in storage
-    const expectedPdk = crypto.derivePdk(CORRECT_PASSPHRASE, 600000);
-    const expectedHash = crypto.sha256(expectedPdk + ':' + SEED);
-    await storage.set('phpoc_passphrase_hash', expectedHash);
-
+    const { crypto, storage, blocks } = buildServices({ cachedMK: null });
     try {
-      const result = await exportWithAuth({
-        crypto, storage, passphrase: CORRECT_PASSPHRASE,
-        entries: SAMPLE_STAGING, blocks: SAMPLE_BLOCKS,
-      });
-      t.assert(result && result.blob, 'E8: correct passphrase + hash match → export succeeds');
+      const result = await exportWithAuth({ crypto, storage, passphrase: CORRECT_PASSPHRASE, entries: SAMPLE_STAGING, blocks });
+      t.assert(result && result.blob, 'E8: correct passphrase → envelope decrypts → export succeeds');
     } catch (err) {
       t.assert(false, `E8: correct passphrase should succeed: ${err.message}`);
     }
@@ -974,25 +852,17 @@ console.log('\n  — E8: Correct passphrase passes hash validation —');
   }
 }
 
-console.log('\n  — E9: Wrong passphrase rejected by hash mismatch —');
+// E9: Wrong passphrase rejected by fail-closed envelope decrypt
 {
   if (typeof exportWithAuth === 'function') {
-    const { crypto, storage } = buildServices({ cachedMK: null, authThrows: false });
-    // Pre-store hash for CORRECT password
-    const correctPdk = crypto.derivePdk(CORRECT_PASSPHRASE, 600000);
-    const correctHash = crypto.sha256(correctPdk + ':' + SEED);
-    await storage.set('phpoc_passphrase_hash', correctHash);
-
+    const { crypto, storage, blocks } = buildServices({ cachedMK: null });
     try {
-      await exportWithAuth({
-        crypto, storage, passphrase: WRONG_PASSPHRASE,
-        entries: SAMPLE_STAGING, blocks: SAMPLE_BLOCKS,
-      });
-      t.assert(false, 'E9: wrong passphrase + hash mismatch → should throw');
+      await exportWithAuth({ crypto, storage, passphrase: WRONG_PASSPHRASE, entries: SAMPLE_STAGING, blocks });
+      t.assert(false, 'E9: wrong passphrase → should throw');
     } catch (err) {
       t.assert(
         err.message === 'Incorrect passphrase.',
-        'E9: wrong passphrase + hash mismatch → throws Incorrect passphrase'
+        'E9: wrong passphrase → throws "Incorrect passphrase"'
       );
     }
   } else {
@@ -1000,24 +870,17 @@ console.log('\n  — E9: Wrong passphrase rejected by hash mismatch —');
   }
 }
 
-console.log('\n  — E10: Auth rejection prevents data export (hash error before seal) —');
+// E10: Auth rejection prevents data export (error before seal)
 {
   if (typeof exportWithAuth === 'function') {
-    const { crypto, storage } = buildServices({ cachedMK: null, authThrows: false });
-    const correctPdk = crypto.derivePdk(CORRECT_PASSPHRASE, 600000);
-    const correctHash = crypto.sha256(correctPdk + ':' + SEED);
-    await storage.set('phpoc_passphrase_hash', correctHash);
-
+    const { crypto, storage, blocks } = buildServices({ cachedMK: null });
     try {
-      await exportWithAuth({
-        crypto, storage, passphrase: WRONG_PASSPHRASE,
-        entries: SAMPLE_STAGING, blocks: SAMPLE_BLOCKS,
-      });
-      t.assert(false, 'E10: wrong passphrase with stored hash → should reject');
+      await exportWithAuth({ crypto, storage, passphrase: WRONG_PASSPHRASE, entries: SAMPLE_STAGING, blocks });
+      t.assert(false, 'E10: wrong passphrase → should reject');
     } catch (err) {
       t.assert(
         err.message === 'Incorrect passphrase.',
-        'E10: hash check rejects before any seal verification'
+        'E10: envelope decrypt rejects before any seal is produced'
       );
     }
   } else {
@@ -1025,26 +888,17 @@ console.log('\n  — E10: Auth rejection prevents data export (hash error before
   }
 }
 
-console.log('\n  — E11: Missing hash (old ledger) falls through to seal verification —');
+// E11: Missing envelope (legacy raw-seed ledger) → distinct "corrupted" error
 {
   if (typeof exportWithAuth === 'function') {
-    const { crypto, storage } = buildServices({ cachedMK: null, authThrows: false });
-    // No passphrase hash stored (simulates pre-P6-P1 ledger)
-    // authenticate() returns MK regardless of passphrase, so
-    // genesis seal verification is the fallback.
+    const { crypto, storage, blocks } = buildServices({ seed: null });
     try {
-      const result = await exportWithAuth({
-        crypto, storage, passphrase: WRONG_PASSPHRASE,
-        entries: SAMPLE_STAGING, blocks: SAMPLE_BLOCKS,
-      });
-      // With no hash and a mock that doesn't seal-verify properly,
-      // the export proceeds (genesis fallback passes or isn't checked).
-      // The key assertion: no crash.
-      t.assert(result && result.blob, 'E11: missing hash → fallback path, no crash');
+      await exportWithAuth({ crypto, storage, passphrase: WRONG_PASSPHRASE, entries: SAMPLE_STAGING, blocks });
+      t.assert(false, 'E11: missing envelope → should throw');
     } catch (err) {
       t.assert(
-        err.message === 'Incorrect passphrase.',
-        'E11: missing hash → fallback to seal verification worked'
+        err.message.includes('No recovery seed envelope found'),
+        'E11: missing envelope → "No recovery seed envelope found" (distinct from passphrase error)'
       );
     }
   } else {
@@ -1056,10 +910,7 @@ console.log('\n  — E11: Missing hash (old ledger) falls through to seal verifi
 // Summary
 // ══════════════════════════════════════════════════════════════════════
 
-const moduleStatus = typeof exportWithAuth === 'function'
-  ? 'EXISTS (unexpected in RED phase)'
-  : 'MISSING (expected — RED phase)';
-
+const moduleStatus = typeof exportWithAuth === 'function' ? 'EXISTS' : 'MISSING';
 const failures = t.summary(`export_passphrase_validation_test (${moduleStatus})`);
 console.log(`\nModule ../src/services/export_auth.js: ${moduleStatus}`);
 process.exit(failures > 0 ? 1 : 0);

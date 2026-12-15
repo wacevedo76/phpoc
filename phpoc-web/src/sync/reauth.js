@@ -2,45 +2,33 @@
  * reauth.js — Re-authentication logic (pure function, no React).
  *
  * Used by ReauthOverlay.jsx and callable from non-React contexts.
- * Performs the full re-auth flow: derive MK → _reconcileAndClaim.
+ * Performs the full re-auth flow: recover seed → derive MK → _reconcileAndClaim.
+ *
+ * SR-03: the seed is no longer read from the raw `phpoc_seed` key. It is
+ * recovered from the genesis `identity.recovery_seed_enc` envelope via
+ * `recoverSeedAndMasterKey` (fail-closed — a wrong passphrase yields a wrong
+ * PDK and decrypt() throws "Incorrect passphrase.").
  */
 
 import { SyncResult } from './sync.js';
-import { candidatePdks, preferredPdk, identityPubKeyFromGenesis } from '../crypto/pdk.js';
+import { recoverSeedAndMasterKey } from '../crypto/seed_vault.js';
+import { PBKDF2_ITERATIONS } from '../crypto/pdk.js';
+import { storePassphraseTokens } from '../crypto/passphrase_tokens.js';
 
-const PBKDF2_ITERATIONS = 600000;
-const PASSPHRASE_HASH_KEY = 'phpoc_passphrase_hash';
-const PDK_TOKEN_KEY = 'phpoc_pdk_token';
 const BLOCKS_KEY = 'ledger:blocks';
-const VERIFY_TOKEN = 'phpoc_pdk_verify';
 
 /**
- * Read the identity public key from the stored genesis block, if present.
- * @param {object} storage
- * @returns {Promise<string|null>}
- */
-async function readIdentityPubKey(storage) {
-  try {
-    const blocks = await storage.get(BLOCKS_KEY);
-    const genesis = Array.isArray(blocks) ? blocks[0] : blocks;
-    return identityPubKeyFromGenesis(genesis);
-  } catch {
-    // storage read failure — treat as "no pub key", legacy path
-  }
-  return null;
-}
-
-/**
- * Execute the re-authentication flow: derive MK → reconcile.
+ * Execute the re-authentication flow: recover seed → derive MK → reconcile.
  *
  * Flow:
  *   1. Validate passphrase (non-empty)
- *   2. Read stored seed from storage
- *   3. Derive master key via crypto.authenticate(passphrase, seed, iterations)
+ *   2. Read the genesis block, recover the seed from its envelope
+ *   3. Derive master key via crypto.deriveMasterKey(seed)
  *   4. Clear any stale MK, then set the new one
  *   5. Call sync._reconcileAndClaim(mk) — pulls remote, merges, pushes,
  *      creates fresh device cookie
- *   6. Return { success: true, genesisMismatch: boolean }
+ *   6. Refresh passphrase-verification tokens using the recovered PDK
+ *   7. Return { success: true, genesisMismatch: boolean }
  *
  * Genesis mismatch is NOT an auth/sync failure. The user authenticated
  * successfully but the remote ledger has a different genesis block.
@@ -49,9 +37,9 @@ async function readIdentityPubKey(storage) {
  * On failure: clears MK and throws with a user-facing error message.
  *
  * @param {string} passphrase - User's passphrase (will be trimmed)
- * @param {object} storage - Storage backend with async get(key) method
- * @param {object} crypto - CryptoService with authenticate(), setMasterKey(),
- *   clearMasterKey(), getMasterKey(), hasMasterKey()
+ * @param {object} storage - Storage backend with async get(key)/set(key,val) methods
+ * @param {object} crypto - CryptoService with deriveMasterKey(), setMasterKey(),
+ *   clearMasterKey(), getMasterKey(), hasMasterKey(), encrypt(), sha256()
  * @param {object} sync - SyncService with _reconcileAndClaim(mk) method
  * @param {number} [iterations=600000] - PBKDF2 iterations
  * @returns {Promise<{success: boolean, genesisMismatch: boolean}>}
@@ -64,59 +52,20 @@ export async function performReauth(passphrase, storage, crypto, sync, iteration
     throw new Error('Passphrase cannot be empty.');
   }
 
-  // 2. Read stored seed
-  let seed;
+  // 2. Read the genesis block, then recover the seed from its envelope.
+  //    Fail-closed: a wrong passphrase ⇒ wrong PDK ⇒ decrypt() throws
+  //    "Incorrect passphrase." before any key is derived or written.
+  let genesis = null;
   try {
-    seed = await storage.get('phpoc_seed');
-  } catch (err) {
-    throw new Error('Could not read stored recovery seed. The ledger may be corrupted.');
-  }
-  if (!seed) {
-    throw new Error('No recovery seed found. The ledger may be corrupted.');
+    const blocks = await storage.get(BLOCKS_KEY);
+    genesis = Array.isArray(blocks) ? blocks[0] : blocks;
+  } catch {
+    genesis = null;
   }
 
-  // 3. Verify passphrase — two-tier: fast hash, then PDK token.
-  //    WASM authenticate() ignores passphrase (seed = MK).
-  //    PDK depends on passphrase, so we encrypt a known token with it.
-  //    SR-04: derive the PDK with the per-user salt (from the genesis
-  //    identity_pub_key) first, then fall back to the legacy fixed salt for
-  //    pre-migration ledgers that lack a stored pub key.
-  const identityPubKey = await readIdentityPubKey(storage);
-  const storedHash = await storage.get(PASSPHRASE_HASH_KEY);
-  const pdkToken = await storage.get(PDK_TOKEN_KEY);
-  let verifiedPdk = null;
-  if (storedHash || pdkToken) {
-    for (const pdk of candidatePdks(crypto, trimmed, iterations, identityPubKey)) {
-      if (storedHash && crypto.sha256(pdk + ':' + seed) === storedHash) {
-        verifiedPdk = pdk;
-        break;
-      }
-      if (pdkToken) {
-        try {
-          if (crypto.decrypt(pdkToken, pdk) === VERIFY_TOKEN) {
-            verifiedPdk = pdk;
-            break;
-          }
-        } catch {
-          // wrong key — try the next candidate
-        }
-      }
-    }
-    if (!verifiedPdk) {
-      throw new Error('Incorrect passphrase.');
-    }
-  }
-  // No hash AND no token → first login after fix, can't verify
+  const { seed, pdk, masterKey } = recoverSeedAndMasterKey(crypto, trimmed, genesis, iterations);
 
-  // 4. Derive master key
-  let masterKey;
-  try {
-    masterKey = crypto.authenticate(trimmed, seed, iterations);
-  } catch (err) {
-    throw new Error(`Authentication failed: ${err.message}`);
-  }
-
-  // 5. Set master key (clear any stale MK first)
+  // 3. Set master key (clear any stale MK first)
   try {
     if (typeof crypto.clearMasterKey === 'function') {
       crypto.clearMasterKey();
@@ -126,7 +75,7 @@ export async function performReauth(passphrase, storage, crypto, sync, iteration
     throw new Error(`Failed to initialize crypto session: ${err.message}`);
   }
 
-  // 7. Reconcile and claim staging ownership
+  // 5. Reconcile and claim staging ownership
   // This pulls remote blob, merges with local, pushes merged result,
   // and creates a fresh device cookie with updated TTL.
   // The genesis gate runs inside _reconcileAndClaim before any blob ops.
@@ -152,14 +101,10 @@ export async function performReauth(passphrase, storage, crypto, sync, iteration
     return { success: true, genesisMismatch: true };
   }
 
-  // 7. Store/refresh passphrase verification tokens on success (SR-04: use
-  //    the per-user-salt PDK when a pub key is present, else the fixed salt).
+  // 7. Store/refresh passphrase verification tokens on success, using the
+  //    PDK that actually decrypted the envelope (per-user salt or legacy).
   try {
-    const pdk = verifiedPdk || preferredPdk(crypto, trimmed, iterations, identityPubKey);
-    if (pdk) {
-      await storage.set(PASSPHRASE_HASH_KEY, crypto.sha256(pdk + ':' + seed));
-      await storage.set(PDK_TOKEN_KEY, crypto.encrypt(VERIFY_TOKEN, pdk));
-    }
+    await storePassphraseTokens(storage, crypto, pdk, seed);
   } catch { /* non-critical */ }
 
   return { success: true, genesisMismatch: false };

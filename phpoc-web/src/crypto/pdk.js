@@ -7,6 +7,9 @@
  * no identity pub key is available (pre-migration ledgers).
  */
 
+/** PBKDF2-HMAC-SHA256 iterations per OWASP 2026 (ADR-004). */
+export const PBKDF2_ITERATIONS = 600000;
+
 /**
  * Extract the identity public key from a genesis block (SR-04 per-user salt).
  *

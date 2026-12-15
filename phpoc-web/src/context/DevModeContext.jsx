@@ -30,6 +30,9 @@ import { exportWithAuth } from '../services/export_auth.js';
 import { importLedger } from '../services/ledger_import.js';
 import { RekeyService } from '../services/rekey_service.js';
 import { createCommonplaceService } from '../commonplace/commonplace_service.js';
+import { recoverSeedAndMasterKey } from '../crypto/seed_vault.js';
+import { PBKDF2_ITERATIONS } from '../crypto/pdk.js';
+import { storePassphraseTokens } from '../crypto/passphrase_tokens.js';
 
 // ── Context ──────────────────────────────────────────────────────────
 
@@ -37,13 +40,11 @@ const AppContext = createContext(null);
 
 // ── Constants ─────────────────────────────────────────────────────────
 
-const PBKDF2_ITERATIONS = 600000;
-const STORED_SEED_KEY = 'phpoc_seed';
-const STORED_PASSPHRASE_HASH_KEY = 'phpoc_passphrase_hash';
 const USERNAME_KEY = 'phpoc_username';
 const EMAIL_KEY = 'phpoc_email';
 const COOKIE_KEY = 'cookie';
 const ENTRIES_KEY = 'entries';
+const BLOCKS_KEY = 'ledger:blocks';
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
@@ -135,12 +136,12 @@ async function createStorage() {
 
 /**
  * Check whether IndexedDB has existing ledger data.
- * Returns true if a seed or entries key exists.
+ * Returns true if a committed chain or entries key exists.
  */
 async function detectExistingData(storage) {
   try {
     const keys = await storage.list();
-    return keys.some(k => k === STORED_SEED_KEY || k.startsWith(ENTRIES_KEY));
+    return keys.some(k => k === BLOCKS_KEY || k.startsWith(ENTRIES_KEY));
   } catch {
     return false;
   }
@@ -495,78 +496,34 @@ export function DevModeProvider({ children, defaultDevMode = true }) {
 
   /**
    * Log in to an existing ledger.
-   * Reads stored seed, derives master key, verifies, bootstraps.
+   * Recovers the seed from the genesis envelope, derives the master key,
+   * bootstraps services. (SR-03: no raw `phpoc_seed` key.)
    */
   const login = useCallback(async (passphrase) => {
     const storage = await createStorage();
-    const seed = await storage.get(STORED_SEED_KEY);
-    if (!seed) {
-      throw new Error('No recovery seed found. The ledger may be corrupted.');
-    }
 
     // Initialize crypto service — real WASM only, no fallback
     const { CryptoService } = await import('../crypto/index.js');
     const crypto = await CryptoService.create();
     setCryptoStatus('wasm');
 
-    // ── Passphrase verification (Phase 6 P1 Step 1) ──
-    // The WASM authenticate() ignores the passphrase (derives MK
-    // directly from seed), so the master key is always correct.
-    // We verify the passphrase independently using PBKDF2-derived
-    // tokens. Two-tier: fast hash check, then PDK-encrypted token.
-    const storedHash = await storage.get(STORED_PASSPHRASE_HASH_KEY);
-    if (storedHash) {
-      const pdk = crypto.derivePdk(passphrase, PBKDF2_ITERATIONS);
-      const computedHash = crypto.sha256(pdk + ':' + seed);
-      if (computedHash !== storedHash) {
-        throw new Error('Incorrect passphrase.');
-      }
-    } else {
-      // No stored hash — legacy ledger or first login after fix.
-      // Use PDK-encrypted verification token as fallback. The PDK
-      // depends on the passphrase, unlike the master key.
-      const PDK_TOKEN_KEY = 'phpoc_pdk_token';
-      const pdkToken = await storage.get(PDK_TOKEN_KEY);
-      if (pdkToken) {
-        // Verification token exists — verify passphrase via PDK
-        const pdk = crypto.derivePdk(passphrase, PBKDF2_ITERATIONS);
-        try {
-          const decrypted = crypto.decrypt(pdkToken, pdk);
-          if (decrypted !== 'phpoc_pdk_verify') {
-            throw new Error('Incorrect passphrase.');
-          }
-        } catch {
-          throw new Error('Incorrect passphrase.');
-        }
-      }
-      // No hash AND no PDK token → first-ever login after this fix.
-      // We cannot verify the passphrase (seed = MK, always valid).
-      // Accept the passphrase and bootstrap verification for next time.
-    }
+    // Read the genesis block, then recover the seed from its envelope.
+    // Fail-closed: a wrong passphrase ⇒ wrong PDK ⇒ decrypt() throws
+    // "Incorrect passphrase." before any key is derived or written.
+    const blocks = await storage.get(BLOCKS_KEY);
+    const genesisBlock = Array.isArray(blocks) ? blocks[0] : blocks;
 
-    // Derive master key
-    let masterKey;
-    try {
-      masterKey = crypto.authenticate(passphrase, seed, PBKDF2_ITERATIONS);
-    } catch (err) {
-      throw new Error(`Authentication failed: ${err.message}`);
-    }
+    const { seed, pdk, masterKey } = recoverSeedAndMasterKey(crypto, passphrase, genesisBlock, PBKDF2_ITERATIONS);
 
     crypto.setMasterKey(masterKey);
 
     // Bootstrap all services
     await bootstrapServices({ crypto, masterKey, storage });
 
-    // Store/refresh passphrase verification tokens (Phase 6 P1 Step 1)
+    // Store/refresh passphrase verification tokens using the PDK that
+    // decrypted the envelope (per-user salt, or legacy fixed salt).
     try {
-      const pdk = crypto.derivePdk(passphrase, PBKDF2_ITERATIONS);
-      // Fast hash check: sha256(PDK + seed)
-      const passphraseHash = crypto.sha256(pdk + ':' + seed);
-      await storage.set(STORED_PASSPHRASE_HASH_KEY, passphraseHash);
-      // PDK-encrypted token: fallback verification that depends on the
-      // passphrase (unlike master key which = seed regardless).
-      const pdkToken = crypto.encrypt('phpoc_pdk_verify', pdk);
-      await storage.set('phpoc_pdk_token', pdkToken);
+      await storePassphraseTokens(storage, crypto, pdk, seed);
     } catch (_) { /* non-critical */ }
   }, []);
 
@@ -621,17 +578,13 @@ export function DevModeProvider({ children, defaultDevMode = true }) {
     localStorage.removeItem('phpoc_worker_url');
     localStorage.removeItem('phpoc_api_key');
 
-    // Store seed for future logins
-    await storage.set(STORED_SEED_KEY, seed);
+    // (SR-03: the seed is persisted only inside the genesis
+    // `identity.recovery_seed_enc` envelope by the ledger engine.)
 
     // Store passphrase validation tokens (Phase 6 P1 Step 1)
     try {
       const pdk = crypto.derivePdk(passphrase, PBKDF2_ITERATIONS);
-      const passphraseHash = crypto.sha256(pdk + ':' + seed);
-      await storage.set(STORED_PASSPHRASE_HASH_KEY, passphraseHash);
-      // PDK-encrypted token for fallback verification
-      const pdkToken = crypto.encrypt('phpoc_pdk_verify', pdk);
-      await storage.set('phpoc_pdk_token', pdkToken);
+      await storePassphraseTokens(storage, crypto, pdk, seed);
     } catch (_) { /* non-critical */ }
 
     // Store identity info for genesis block and profile display
@@ -669,7 +622,6 @@ export function DevModeProvider({ children, defaultDevMode = true }) {
         const blocks = await storage.get('ledger:blocks');
         console.log('═══ INDEXEDDB STORED KEYS ═══');
         console.log('ledger:blocks blocks count:', blocks ? blocks.length : 0);
-        console.log('phpoc_seed:', await storage.get('phpoc_seed'));
         console.log('phpoc_username:', await storage.get('phpoc_username'));
         console.log('phpoc_email:', await storage.get('phpoc_email'));
         console.log('phpoc_identity_secret:', (await storage.get('phpoc_identity_secret') || '').slice(0, 20) + '…');
@@ -805,8 +757,8 @@ export function DevModeProvider({ children, defaultDevMode = true }) {
     localStorage.removeItem('phpoc_worker_url');
     localStorage.removeItem('phpoc_api_key');
 
-    // Write seed for future logins
-    await storage.set(STORED_SEED_KEY, seed);
+    // (SR-03: the seed is persisted only inside the imported genesis
+    // `identity.recovery_seed_enc` envelope in `ledger:blocks`.)
 
     // Write staging entries: merge saved existing + imported
     // Imported entries take precedence on entry_id collision
@@ -844,10 +796,7 @@ export function DevModeProvider({ children, defaultDevMode = true }) {
     // Store passphrase verification tokens for future logins
     try {
       const pdk = crypto.derivePdk(pending.passphrase, PBKDF2_ITERATIONS);
-      const passphraseHash = crypto.sha256(pdk + ':' + seed);
-      await storage.set(STORED_PASSPHRASE_HASH_KEY, passphraseHash);
-      const pdkToken = crypto.encrypt('phpoc_pdk_verify', pdk);
-      await storage.set('phpoc_pdk_token', pdkToken);
+      await storePassphraseTokens(storage, crypto, pdk, seed);
     } catch (_) { /* non-critical */ }
   }, []);
 
@@ -980,8 +929,6 @@ export function DevModeProvider({ children, defaultDevMode = true }) {
 
     await storage.set('ledger:blocks', chain);
 
-    await storage.set(STORED_SEED_KEY, userSeed);
-
     if (genesisBlock.identity) {
       if (genesisBlock.identity.username) {
         await storage.set(USERNAME_KEY, genesisBlock.identity.username);
@@ -1051,10 +998,7 @@ export function DevModeProvider({ children, defaultDevMode = true }) {
     // Store passphrase verification tokens for future logins
     try {
       const pdk = crypto.derivePdk(passphrase, PBKDF2_ITERATIONS);
-      const passphraseHash = crypto.sha256(pdk + ':' + userSeed);
-      await storage.set(STORED_PASSPHRASE_HASH_KEY, passphraseHash);
-      const pdkToken = crypto.encrypt('phpoc_pdk_verify', pdk);
-      await storage.set('phpoc_pdk_token', pdkToken);
+      await storePassphraseTokens(storage, crypto, pdk, userSeed);
     } catch (_) { /* non-critical */ }
   }, []);
 
@@ -1212,15 +1156,8 @@ export function DevModeProvider({ children, defaultDevMode = true }) {
     const storage = await createStorage();
     await storage.clear();
 
-    // Store seed for future logins
-    if (authMode === 'passphrase_only' && genesisBlock) {
-      // Re-derive to get the seed string for storage
-      const pdk = crypto.derivePdk(passphrase, PBKDF2_ITERATIONS);
-      const storedSeed = crypto.decrypt(genesisBlock.identity.recovery_seed_enc, pdk);
-      await storage.set(STORED_SEED_KEY, storedSeed);
-    } else if (seed) {
-      await storage.set(STORED_SEED_KEY, seed.trim());
-    }
+    // (SR-03: the seed is persisted only inside the imported genesis
+    // `identity.recovery_seed_enc` envelope in `ledger:blocks`.)
 
     // Store identity info from genesis
     if (importResult.genesisBlock && importResult.genesisBlock.identity) {

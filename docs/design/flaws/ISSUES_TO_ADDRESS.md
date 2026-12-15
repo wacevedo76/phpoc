@@ -33,7 +33,7 @@ has its own lifecycle document in this directory:
 |----|----------|-------|----------|
 | SR-01 | 🔴 Critical | Auth-tag failure falls through to unauthenticated decryption | [`SR-01_AUTH_TAG_FALLTHROUGH.md`](SR-01_AUTH_TAG_FALLTHROUGH.md) |
 | SR-02 | 🟠 High | Per-field encryption collapses to a single boolean | [`SR-02_FIELD_ENCRYPTION_COLLAPSE.md`](SR-02_FIELD_ENCRYPTION_COLLAPSE.md) |
-| SR-03 | 🟠 High | Web persists the raw recovery seed in IndexedDB | [`SR-03_WEB_SEED_INDEXEDDB.md`](SR-03_WEB_SEED_INDEXEDDB.md) |
+| SR-03 | 🟢 Fixed | Web persists the raw recovery seed in IndexedDB | [`SR-03_WEB_SEED_INDEXEDDB.md`](SR-03_WEB_SEED_INDEXEDDB.md) |
 | SR-04 | 🟢 Fixed | PDK salt derivation diverges across clients | [`SR-04_PDK_SALT_DIVERGENCE.md`](SR-04_PDK_SALT_DIVERGENCE.md) |
 | SR-05 | 🟠 High | Remote staging writes lack atomic compare-and-swap | [`SR-05_STAGING_CAS_MISSING.md`](SR-05_STAGING_CAS_MISSING.md) |
 | SR-06 | 🟢 Fixed | Flutter genesis seal vs stored `data_enc` mismatch | [`SR-06_GENESIS_SEAL_MISMATCH.md`](SR-06_GENESIS_SEAL_MISMATCH.md) |
