@@ -325,32 +325,22 @@ class CryptoService {
       );
     } else {
       // ── Path 3: Legacy short format (no auth tag) ────────
-      // Try mk[:16] as AES key (Flutter legacy)
       final flutterAesKey = Uint8List.sublistView(mk, 0, 16);
       final ciphertext = Uint8List.sublistView(data, 24);
 
-      try {
-        final plaintextBytes = _aesCtrProcess(
-          ciphertext,
-          flutterAesKey,
-          nonce,
-          encrypt: false,
-        );
-        final result = utf8.decode(plaintextBytes);
-        // Validate: should parse as an integer (epoch timestamp)
-        int.parse(result);
-        return result;
-      } catch (_) {
-        // Try canonical HMAC-derived key for short format too
-        final aesKey = _hmacSha256Truncate(mk, salt, 16);
-        final plaintextBytes = _aesCtrProcess(
-          ciphertext,
-          aesKey,
-          nonce,
-          encrypt: false,
-        );
-        return utf8.decode(plaintextBytes);
+      // Try mk[:16] first (Flutter legacy), accepting the result only when it
+      // looks like a plausible epoch timestamp (SR-09). A 1-byte plaintext can
+      // never match `^\d{10,13}$`, so it always falls through to the canonical key.
+      final legacyResult = _tryDecryptShort(ciphertext, flutterAesKey, nonce);
+      if (legacyResult != null && _isPlausibleEpochTimestamp(legacyResult)) {
+        return legacyResult;
       }
+
+      // Fall back to the canonical HMAC-derived key.
+      final aesKey = _hmacSha256Truncate(mk, salt, 16);
+      return utf8.decode(
+        _aesCtrProcess(ciphertext, aesKey, nonce, encrypt: false),
+      );
     }
   }
 
@@ -363,7 +353,35 @@ class CryptoService {
     return decrypt(ciphertextHex, keyHex);
   }
 
-  /// HMAC-SHA256(key, msg) truncated to [length] bytes.
+  /// AES-CTR-decrypt [ciphertext] with [key], returning `null` when the wrong
+  /// key yields non-UTF-8 garbage (legacy short-format key-disambiguation).
+  String? _tryDecryptShort(
+    Uint8List ciphertext,
+    Uint8List key,
+    Uint8List nonce,
+  ) {
+    try {
+      return utf8.decode(
+        _aesCtrProcess(ciphertext, key, nonce, encrypt: false),
+      );
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// Whether [s] looks like a plausible Unix epoch timestamp: `^\d{10,13}$`.
+  ///
+  /// 10–13 ASCII decimal digits (epoch seconds through epoch milliseconds).
+  /// A 1-byte plaintext can never match, making the legacy short-format
+  /// key-disambiguation deterministic (SR-09).
+  bool _isPlausibleEpochTimestamp(String s) {
+    if (s.length < 10 || s.length > 13) return false;
+    for (var i = 0; i < s.length; i++) {
+      final c = s.codeUnitAt(i);
+      if (c < 0x30 || c > 0x39) return false;
+    }
+    return true;
+  }
 
   // ── Group D: Blob Obfuscation ─────────────────────────────────
   //

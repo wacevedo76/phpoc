@@ -27,11 +27,11 @@ Confirmed by source-level review against the codebase (external LLM review, inde
 | SR-06 | 🟢 Fixed | Flutter genesis seal vs stored `data_enc` mismatch (seals `date`, stores `{seed}`) + two divergent genesis constructors | Med | — | ✅ 4-phase TDD complete (2026-12-14, handled with SR-08) |
 | SR-07 | 🟠 High (deploy) | Worker fails open when `PHPOC_API_KEY` unset | Low | — |
 | SR-08 | 🟢 Fixed | Genesis replacement rewires `prev_hash` without re-sealing | Low | — | ✅ 4-phase TDD complete (2026-12-14, handled with SR-06) |
-| SR-09 | 🟡 Medium | Legacy short-format decrypt key-disambiguation heuristic is non-deterministic (~4% wrong plaintext / flaky F1) | Low | — |
+| SR-09 | 🟢 Fixed | Legacy short-format decrypt key-disambiguation heuristic is non-deterministic (~4% wrong plaintext / flaky F1) | Low | — | ✅ **4-phase TDD complete (2026-12-16):** `^\d{10,13}$` plausible-epoch predicate wired into Rust Path 4 + Dart Path 3 (Python unchanged). All 30 assertions GREEN (Rust 17 / Flutter 10 / Python 3); F1 deterministic. |
 
 **Recommended attack order:** SR-01 → SR-04 → SR-06 → SR-03 → SR-05 → SR-07 → SR-02 → SR-08.
 
-**Next action:** SR-01 ✅ fixed (2026-12-10). SR-04 ✅ fixed (2026-12-14). SR-06 + SR-08 ✅ FIXED (2026-12-14, 4-phase TDD). SR-03 ✅ fixed (2026-12-15). **SR-02 🟡 partially fixed (2026-12-15, 4-phase TDD complete — Phase 4 REFACTOR done):** per-field scope honored end-to-end in Flutter; remaining = plaintext-at-rest (overlaps I-03) + SR-11 cross-client scope. **Next: SR-07 (Worker fail-open), SR-05 (atomic CAS), SR-11 (cross-client scope decision), SR-09 (🟡 low priority).**
+**Next action:** SR-01 ✅ fixed (2026-12-10). SR-04 ✅ fixed (2026-12-14). SR-06 + SR-08 ✅ FIXED (2026-12-14, 4-phase TDD). SR-03 ✅ fixed (2026-12-15). **SR-02 🟡 partially fixed (2026-12-15, 4-phase TDD complete — Phase 4 REFACTOR done):** per-field scope honored end-to-end in Flutter; remaining = plaintext-at-rest (overlaps I-03) + SR-11 cross-client scope. **SR-09 🟢 FIXED (2026-12-16, 4-phase TDD complete):** deterministic `^\d{10,13}$` predicate replaces the `int.parse`/`parse::<i64>()` sniff. **Next: SR-07 (Worker fail-open), SR-05 (atomic CAS), SR-11 (cross-client scope decision).**
 
 ---
 

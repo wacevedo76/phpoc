@@ -1,6 +1,6 @@
 # SR-09 — Legacy Short-Format Decrypt Key-Disambiguation Heuristic Is Non-Deterministic
 
-> **Status:** 🔴 OPEN (unresolved)
+> **Status:** 🟢 FIXED (4-phase TDD complete — Option 1)
 > **Severity:** 🟡 Medium
 > **Category:** `crypto` · `compat` · `legacy`
 > **Confirmed:** 2026-12-10 (discovered during SR-01 Phase 4 remediation)
@@ -73,8 +73,37 @@ Low — one heuristic in Rust + Flutter, plus a deterministic regression test.
 
 ## Exploration log
 
-_(to be filled during remediation)_
+- **2026-12-16 (Phase 4, 4-phase TDD — REFACTOR):** Dart Path 3 exception-for-control-flow removed — extracted `_tryDecryptShort` (returns `String?`, `null` on non-UTF-8 wrong-key garbage) so the timestamp gate reads as a plain conditional instead of a `throw`/`catch (_)`. Rust Path 4 left as-is (already idiomatic `if let Ok` + predicate). Full suites re-verified GREEN (Flutter crypto 221, Rust 99).
+- **2026-12-16 (Phase 3, 4-phase TDD — GREEN):** Option 1 implemented and wired in.
+  - Rust `aes_ctr.rs` Path 4: `result.parse::<i64>().is_ok()` → `is_plausible_epoch_timestamp(&result)` (new private fn, `^\d{10,13}$`).
+  - Dart `crypto_service.dart` Path 3: `int.parse(result)` → `_isPlausibleEpochTimestamp(result)` (new private helper) + `throw` to route to the canonical fallback.
+  - Python `security/crypto.py`: unchanged (canonical-only short path, reference).
+  - All 30 assertions GREEN: Rust 17 (B1–B8/C3–C4/D1–D7), Flutter 10 (A1–A8/C1–C2), Python 3 (E1–E3). The formerly-flaky F1 (`crypto_service_test.dart`) is now deterministic.
+  Next: Phase 4 (REFACTOR).
+- **2026-12-16 (Phase 2, 4-phase TDD — RED):** 30 tests written across three clients.
+  - Flutter `phpoc-flutter/test/core/crypto/sr09_legacy_short_decrypt_test.dart` (A1–A8, C1–C2): **A2 RED** — wrong-key digit misroute returns `'1'` instead of `'x'` (deterministic repro of the ~4% flakiness, found via bounded salt scan); A1/A3–A8 + C1/C2 GREEN as guards (legacy `mk[:16]` timestamp routing preserved).
+  - Rust `phpoc-crypto-core/src/aes_ctr.rs` `#[cfg(test)]` (B1–B8, C3–C4, D1–D7): **RED at compile level** — 7× `cannot find function is_plausible_epoch_timestamp` (D1–D7); B2 (mirror of A2) will fail at assertion level once the predicate compiles.
+  - Python `tests/test_sr09_legacy_short_decrypt.py` (E1–E3): **GREEN** — canonical-only short path already deterministic (no change).
+  Next: Phase 3 (GREEN).
+- **2026-12-16 (Phase 1, 4-phase TDD):** Decision = **Option 1 (minimal)** — replace
+  the "parses as any integer" sniff with a plausible-epoch-timestamp shape
+  (`^\d{10,13}$`) in Rust `aes_ctr.rs` Path 4 and Flutter `crypto_service.dart` Path 3.
+  Blueprint: `docs/planning/SR09_LEGACY_SHORT_DECRYPT_PHASE1.md` (30 assertions, groups
+  A–F). Rationale: a 1-byte plaintext can never match the shape (kills the ~4% F1
+  flakiness); legacy `mk[:16]`-encrypted timestamps (10–13 digits) still route
+  correctly; and the old heuristic already failed on non-timestamp `mk[:16]` short
+  data, so Option 1 loses no working path. **Option 2 (align with Python — canonical-only
+  for short) deferred** as a larger cross-client-parity decision (it would remove the
+  ability to read ancient `mk[:16]` timestamps).
 
 ## Resolution
 
-_(to be filled when resolved)_
+**Fixed (2026-12-16, 4-phase TDD).** The `parse::<i64>().is_ok()` (Rust Path 4) and
+`int.parse(result)` (Dart Path 3) content-sniff was replaced with a
+plausible-epoch-timestamp shape `^\d{10,13}$` (`is_plausible_epoch_timestamp` /
+`_isPlausibleEpochTimestamp`). A 1-byte plaintext can never match the shape, so the
+~3.9% wrong-key digit mis-route is eliminated and F1 is deterministic. Legacy
+`mk[:16]`-encrypted timestamps (10–13 digits) still route correctly (Group C). Python
+`security/crypto.py` was already canonical-only and is unchanged (intentional residual
+divergence — Option 2, aligning with Python, remains deferred as a larger cross-client
+parity decision).
