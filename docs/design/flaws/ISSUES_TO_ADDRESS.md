@@ -4,7 +4,7 @@
 > design flaws in the PHPOC system. This document guides planning for
 > elimination or mitigation of each issue.
 >
-> **Last updated:** 2026-12-15 (added SR-10 during SR-02 Phase 2; added SR-11 during SR-02 Phase 3)
+> **Last updated:** 2026-12-17 (SR-07 fixed — Worker fails closed)
 > **Sources:** `docs/spec/PHPSPEC.md` v0.3.0, `docs/design/DESIGN_GOALS.md`,
 > `docs/design/ARCHITECTURAL_DECISIONS.md`,
 > `docs/design/CROSS_PLATFORM_ARCHITECTURAL_DECISIONS.md`,
@@ -37,15 +37,15 @@ has its own lifecycle document in this directory:
 | SR-04 | 🟢 Fixed | PDK salt derivation diverges across clients | [`SR-04_PDK_SALT_DIVERGENCE.md`](SR-04_PDK_SALT_DIVERGENCE.md) |
 | SR-05 | 🟠 High | Remote staging writes lack atomic compare-and-swap | [`SR-05_STAGING_CAS_MISSING.md`](SR-05_STAGING_CAS_MISSING.md) |
 | SR-06 | 🟢 Fixed | Flutter genesis seal vs stored `data_enc` mismatch | [`SR-06_GENESIS_SEAL_MISMATCH.md`](SR-06_GENESIS_SEAL_MISMATCH.md) |
-| SR-07 | 🟠 High (deployment-dependent) | Worker fails open when the API key is unset | [`SR-07_WORKER_FAIL_OPEN.md`](SR-07_WORKER_FAIL_OPEN.md) |
+| SR-07 | 🟢 Fixed | Worker fails open when the API key is unset | [`SR-07_WORKER_FAIL_OPEN.md`](SR-07_WORKER_FAIL_OPEN.md) |
 | SR-08 | 🟢 Fixed | Genesis replacement rewires `prev_hash` without re-sealing | [`SR-08_GENESIS_REPLACEMENT_RESEAL.md`](SR-08_GENESIS_REPLACEMENT_RESEAL.md) |
-| SR-09 | 🟡 Medium | Legacy short-format decrypt key-disambiguation heuristic is non-deterministic (~4% wrong plaintext / flaky F1) | [`SR-09_LEGACY_SHORT_DECRYPT_HEURISTIC.md`](SR-09_LEGACY_SHORT_DECRYPT_HEURISTIC.md) |
+| SR-09 | 🟢 Fixed | Legacy short-format decrypt key-disambiguation heuristic is non-deterministic (~4% wrong plaintext / flaky F1) | [`SR-09_LEGACY_SHORT_DECRYPT_HEURISTIC.md`](SR-09_LEGACY_SHORT_DECRYPT_HEURISTIC.md) |
 | SR-10 | 🟡 Medium | Flutter tag normalization diverges from Python (verbatim vs lowercase/strip/dedup/sort) → `tags_enc` + entry-hash parity gap | [`SR-10_FLUTTER_TAG_NORMALIZATION_DIVERGENCE.md`](SR-10_FLUTTER_TAG_NORMALIZATION_DIVERGENCE.md) |
 | SR-11 | 🟡 Medium | `encrypted_fields` scope key is Flutter-only (no Python/Web counterpart) → staging-hash + scope-loss divergence | [`SR-11_ENCRYPTED_FIELDS_WIRE_FORMAT_DIVERGENCE.md`](SR-11_ENCRYPTED_FIELDS_WIRE_FORMAT_DIVERGENCE.md) |
 
 **Recommended attack order:** SR-01 → SR-04 → SR-06 → SR-03 → SR-05 → SR-07 → SR-02 → SR-08.
 
-SR-09 (🟡 Medium, discovered 2026-12-10 during SR-01 remediation) is independent of the security-critical attack order above.
+SR-09 (🟢 Fixed 2026-12-16, discovered 2026-12-10 during SR-01 remediation) is independent of the security-critical attack order above.
 
 ---
 

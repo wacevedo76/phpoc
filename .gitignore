@@ -16,3 +16,8 @@ phpoc-web/dist/
 
 # Test credentials (secrets)
 TEST_CREDENTIALS.md
+
+# Personal Worker deploy config (personal R2 bucket / account identifiers)
+worker/wrangler.personal.toml
+
+live_test_data/

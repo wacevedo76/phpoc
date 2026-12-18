@@ -13,7 +13,7 @@
 
 ---
 
-## 🔴 Security & Compatibility Review findings (SR-01…SR-08) — 2026-11-16
+## 🔴 Security & Compatibility Review findings (SR-01…SR-11) — 2026-11-16
 
 Confirmed by source-level review against the codebase (external LLM review, independently confirmed). Lifecycle docs: `docs/design/flaws/SR-*.md`; index + recommended attack order: `docs/design/flaws/ISSUES_TO_ADDRESS.md`.
 
@@ -25,13 +25,13 @@ Confirmed by source-level review against the codebase (external LLM review, inde
 | SR-04 | ✅ Fixed | PDK salt diverges (Python per-user vs Web/Flutter fixed `"session-salt"`); Web/Python/docs + Flutter crypto primitive AND Flutter auth/rekey/vault wiring (Group D) converged on the per-user salt | Med | — |
 | SR-05 | 🟠 High | Remote staging writes lack atomic CAS (`If-Match` not honored/absent from CORS) | Med | — |
 | SR-06 | 🟢 Fixed | Flutter genesis seal vs stored `data_enc` mismatch (seals `date`, stores `{seed}`) + two divergent genesis constructors | Med | — | ✅ 4-phase TDD complete (2026-12-14, handled with SR-08) |
-| SR-07 | 🟠 High (deploy) | Worker fails open when `PHPOC_API_KEY` unset | Low | — |
+| SR-07 | ✅ Fixed | Worker fails open when `PHPOC_API_KEY` unset → now fails closed (`503`) via `worker/src/auth.ts`; `/health` reports `authConfigured` | Low | — | ✅ **4-phase TDD complete (2026-12-17):** 30 assertions GREEN (pure 9 + hermetic router 21) |
 | SR-08 | 🟢 Fixed | Genesis replacement rewires `prev_hash` without re-sealing | Low | — | ✅ 4-phase TDD complete (2026-12-14, handled with SR-06) |
 | SR-09 | 🟢 Fixed | Legacy short-format decrypt key-disambiguation heuristic is non-deterministic (~4% wrong plaintext / flaky F1) | Low | — | ✅ **4-phase TDD complete (2026-12-16):** `^\d{10,13}$` plausible-epoch predicate wired into Rust Path 4 + Dart Path 3 (Python unchanged). All 30 assertions GREEN (Rust 17 / Flutter 10 / Python 3); F1 deterministic. |
 
 **Recommended attack order:** SR-01 → SR-04 → SR-06 → SR-03 → SR-05 → SR-07 → SR-02 → SR-08.
 
-**Next action:** SR-01 ✅ fixed (2026-12-10). SR-04 ✅ fixed (2026-12-14). SR-06 + SR-08 ✅ FIXED (2026-12-14, 4-phase TDD). SR-03 ✅ fixed (2026-12-15). **SR-02 🟡 partially fixed (2026-12-15, 4-phase TDD complete — Phase 4 REFACTOR done):** per-field scope honored end-to-end in Flutter; remaining = plaintext-at-rest (overlaps I-03) + SR-11 cross-client scope. **SR-09 🟢 FIXED (2026-12-16, 4-phase TDD complete):** deterministic `^\d{10,13}$` predicate replaces the `int.parse`/`parse::<i64>()` sniff. **Next: SR-07 (Worker fail-open), SR-05 (atomic CAS), SR-11 (cross-client scope decision).**
+**Next action:** SR-01 ✅ fixed (2026-12-10). SR-04 ✅ fixed (2026-12-14). SR-06 + SR-08 ✅ FIXED (2026-12-14, 4-phase TDD). SR-03 ✅ fixed (2026-12-15). **SR-02 🟡 partially fixed (2026-12-15, 4-phase TDD complete — Phase 4 REFACTOR done):** per-field scope honored end-to-end in Flutter; remaining = plaintext-at-rest (overlaps I-03) + SR-11 cross-client scope. **SR-09 🟢 FIXED (2026-12-16, 4-phase TDD complete):** deterministic `^\d{10,13}$` predicate replaces the `int.parse`/`parse::<i64>()` sniff. **SR-07 🟢 FIXED (2026-12-17, 4-phase TDD complete):** Worker fails closed (`503`) when `PHPOC_API_KEY` unset — auth in `worker/src/auth.ts`, `/health` reports `authConfigured`. **Next: SR-05 (atomic CAS), SR-11 (cross-client scope decision).**
 
 ---
 

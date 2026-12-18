@@ -7,9 +7,6 @@ compatibility_date = "2025-04-01"
 binding = "PHPOC_BUCKET"
 bucket_name = "phpoc-data"
 
-# Environment variables (not secrets — these are less sensitive)
-[vars]
-API_KEY_ENV = "PHPOC_API_KEY"
-
-# Secrets (set via `npx wrangler secret put PHPOC_API_KEY`)
-# The Worker reads the API key from secrets, not from env vars.
+# Environment variables (non-secret). The Worker reads the API key from the
+# PHPOC_API_KEY secret (set via `npx wrangler secret put PHPOC_API_KEY`), NOT
+# from a var. The secret is REQUIRED — without it the Worker fails closed (503).

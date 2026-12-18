@@ -22,7 +22,9 @@
  *   DELETE /.../storage/staging/rows/{id}       → 200 | 404
  *
  * Auth:
- *   - X-Api-Key header (shared secret) — required if PHPOC_API_KEY is set
+ *   - X-Api-Key header (shared secret) — REQUIRED; fails closed (503) when
+ *     PHPOC_API_KEY is unset/empty (SR-07)
+ *   - /health is auth-exempt and reports auth configuration
  *   - CORS headers on all responses — enables browser-based clients
  *
  * Methods: OPTIONS, GET, PUT, and DELETE are allowed; others return 405.
@@ -37,6 +39,7 @@ import {
 	handleDeleteRow,
 } from './row_level_staging';
 import { isStaleWrite, readCookieSeq } from './cookie_cas';
+import { authorize, isApiKeyConfigured, AUTH_HEADER } from './auth';
 
 // ── CORS headers ────────────────────────────────────────────────────────────
 // Applied to every response so browser-based clients (web app, Flutter
@@ -45,7 +48,7 @@ import { isStaleWrite, readCookieSeq } from './cookie_cas';
 const CORS_HEADERS: Record<string, string> = {
 	'Access-Control-Allow-Origin': '*',
 	'Access-Control-Allow-Methods': 'GET, PUT, DELETE, OPTIONS',
-	'Access-Control-Allow-Headers': 'X-Api-Key, Content-Type, If-None-Match',
+	'Access-Control-Allow-Headers': `${AUTH_HEADER}, Content-Type, If-None-Match`,
 	'Access-Control-Max-Age': '86400',
 };
 
@@ -62,7 +65,22 @@ function withCors(response: Response): Response {
 export interface Env {
 	PHPOC_BUCKET: R2Bucket;
 	PHPOC_API_KEY?: string;
-	API_KEY_ENV?: string;
+}
+
+// ── Health ─────────────────────────────────────────────────────────────────
+
+/**
+ * Liveness + config assertion (SR-07). Always reachable (auth-exempt) so a
+ * deploy probe can distinguish "not deployed" from "deployed but misconfigured".
+ * Fails closed: `503` when PHPOC_API_KEY is unset (the service cannot serve
+ * authenticated traffic), `200` otherwise.
+ */
+function handleHealth(env: Env): Response {
+	const configured = isApiKeyConfigured(env);
+	return new Response(
+		JSON.stringify({ ok: configured, service: 'phpoc-staging', authConfigured: configured }),
+		{ status: configured ? 200 : 503, headers: { 'Content-Type': 'application/json' } }
+	);
 }
 
 // ── Router ──────────────────────────────────────────────────────────────────
@@ -77,24 +95,20 @@ export default {
 			return withCors(new Response(null, { status: 204 }));
 		}
 
-		// Auth
-		const apiKey = env.PHPOC_API_KEY;
-		if (apiKey) {
-			const provided = request.headers.get('X-Api-Key');
-			if (!provided || provided !== apiKey) {
-				return withCors(new Response('Unauthorized', { status: 403 }));
-			}
+		// Health — auth-exempt so deploy probes can detect misconfiguration.
+		if (request.method === 'GET' && (path === 'health' || path.endsWith('/health'))) {
+			return withCors(handleHealth(env));
+		}
+
+		// Auth — fail closed (SR-07): reject when the key is unconfigured.
+		const authResponse = authorize(request, env);
+		if (authResponse !== null) {
+			return withCors(authResponse);
 		}
 
 		// Route
 		switch (request.method) {
 			case 'GET':
-				if (path === 'health' || path.endsWith('/health')) {
-					return withCors(new Response(
-						JSON.stringify({ ok: true, service: 'phpoc-staging' }),
-						{ status: 200, headers: { 'Content-Type': 'application/json' } }
-					));
-				}
 				if (url.searchParams.has('prefix')) {
 					return withCors(await handleList(request, env, url.searchParams.get('prefix')!));
 				}
