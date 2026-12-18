@@ -11,7 +11,7 @@
  *   OPTIONS /{path}          → 204 (CORS preflight)
  *   GET /{path}              → 200 + body + ETag, or 404
  *   GET /{path} (If-None-Match) → 304 if ETag matches
- *   PUT /{path}              → 200 (store body), or 413
+ *   PUT /{path}              → 200 (store body), 412 (precondition failed), or 413
  *   DELETE /{path}           → 200 (remove blob)
  *   GET /?prefix={prefix}    → 200 + JSON array of keys
  *
@@ -27,6 +27,12 @@
  *   - /health is auth-exempt and reports auth configuration
  *   - CORS headers on all responses — enables browser-based clients
  *
+ * Conditional writes (SR-05):
+ *   - If-Match / If-None-Match are honored as an atomic R2 conditional write;
+ *     a failed precondition returns 412 (generic blobs only).
+ *   - Device-cookie PUT uses seq-based CAS with an atomic etag guard (409 on
+ *     a stale seq or a lost write race).
+ *
  * Methods: OPTIONS, GET, PUT, and DELETE are allowed; others return 405.
  */
 
@@ -40,6 +46,7 @@ import {
 } from './row_level_staging';
 import { isStaleWrite, readCookieSeq } from './cookie_cas';
 import { authorize, isApiKeyConfigured, AUTH_HEADER } from './auth';
+import { buildConditionalPut } from './conditional_put';
 
 // ── CORS headers ────────────────────────────────────────────────────────────
 // Applied to every response so browser-based clients (web app, Flutter
@@ -48,7 +55,7 @@ import { authorize, isApiKeyConfigured, AUTH_HEADER } from './auth';
 const CORS_HEADERS: Record<string, string> = {
 	'Access-Control-Allow-Origin': '*',
 	'Access-Control-Allow-Methods': 'GET, PUT, DELETE, OPTIONS',
-	'Access-Control-Allow-Headers': `${AUTH_HEADER}, Content-Type, If-None-Match`,
+	'Access-Control-Allow-Headers': `${AUTH_HEADER}, Content-Type, If-None-Match, If-Match`,
 	'Access-Control-Max-Age': '86400',
 };
 
@@ -187,7 +194,16 @@ async function handlePut(
 		if (casResponse !== null) return casResponse;
 	}
 
-	await env.PHPOC_BUCKET.put(path, body);
+	// SR-05: honor If-Match / If-None-Match as an atomic conditional write.
+	const condition = buildConditionalPut(request.headers);
+	if (condition) {
+		const result = await env.PHPOC_BUCKET.put(path, body, { onlyIf: condition });
+		if (result === null) {
+			return new Response('Precondition Failed', { status: 412 });
+		}
+	} else {
+		await env.PHPOC_BUCKET.put(path, body);
+	}
 	return new Response('OK', { status: 200 });
 }
 
@@ -197,11 +213,15 @@ async function handlePut(
 const COOKIE_CAS_SUFFIX = 'staging/blobs/device_cookie.bin';
 
 /**
- * Apply the stale-write CAS rule to a device-cookie PUT. Returns a Response
- * (409) when the incoming `seq` is stale, or null to proceed with the write.
+ * Apply the stale-write CAS rule to a device-cookie PUT (ADR-034 §3a / I8).
  *
- * Backward-compat (D9): a body whose `seq` is absent or unparseable is treated
- * as a legacy client write and always accepted (last-write-wins).
+ * Returns:
+ *   - 409 when the incoming `seq` is stale (`<=` stored) OR when the atomic
+ *     conditional write loses a race (the cookie changed between read+write,
+ *     SR-05).
+ *   - 200 after an atomic conditional write succeeds (SR-05).
+ *   - null to fall through to the generic PUT when the cookie is legacy
+ *     (no/malformed `seq` — last-write-wins, D9) or absent (first write).
  */
 async function checkCookieCas(
 	env: Env,
@@ -227,7 +247,17 @@ async function checkCookieCas(
 		);
 	}
 
-	return null;
+	// SR-05: write atomically — condition on the etag we just read so a
+	// concurrent writer can't slip in between our read and write.
+	const result = await env.PHPOC_BUCKET.put(path, body, { onlyIf: { etagMatches: existing.etag } });
+	if (result === null) {
+		return new Response(
+			JSON.stringify({ error: 'Conflict: cookie changed concurrently' }),
+			{ status: 409, headers: { 'Content-Type': 'application/json' } }
+		);
+	}
+
+	return new Response('OK', { status: 200 });
 }
 
 async function handleDelete(

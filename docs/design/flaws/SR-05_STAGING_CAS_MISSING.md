@@ -1,6 +1,6 @@
 # SR-05 — Remote Staging Writes Lack Atomic Compare-and-Swap
 
-> **Status:** 🟠 OPEN (unresolved)
+> **Status:** 🟢 FIXED (4-phase TDD, 2026-12-17)
 > **Severity:** 🟠 High
 > **Category:** `consistency` · `atomicity`
 > **Confirmed:** 2026-11-16 (source-level review against codebase)
@@ -59,8 +59,42 @@ read-check-then-write window.
 
 ## Exploration log
 
-_(to be filled during remediation)_
+Confirmed against `worker/src/index.ts` (generic `handlePut` does a plain
+`env.PHPOC_BUCKET.put(path, body)` with no `onlyIf`; `checkCookieCas` is a `get`
+then later `put`), `worker/src/row_level_staging.ts` (`handlePutRow` rejects
+`row.updated_at <= existing.updated_at` after a separate `get`, then `put`s), and
+the CORS allow-list (`X-Api-Key, Content-Type, If-None-Match` — no `If-Match`).
+Verified the Flutter transport (`phpoc-flutter/lib/data/sync/transport.dart`)
+already sends `If-Match` when it holds a cached ETag, so the Worker was silently
+ignoring a conditional write the client already expected.
+
+Confirmed the R2 conditional-write primitive (Cloudflare workers-api-reference):
+`put(key, value, { onlyIf })` where `onlyIf.etagMatches`/`etagDoesNotMatch` compare
+against the object's **unquoted** `etag`; on precondition failure `put()` returns
+`null` and the object is not stored (strongly consistent).
 
 ## Resolution
 
-_(to be filled when resolved)_
+Fixed (4-phase TDD, 2026-12-17). The Worker now performs atomic compare-and-swap
+writes on all three paths:
+
+- **Generic blob PUT** honors `If-Match`/`If-None-Match` via a new pure module
+  `worker/src/conditional_put.ts` (`buildConditionalPut`/`stripEtagQuotes`), mapping
+  the headers onto R2's `onlyIf.etagMatches`/`etagDoesNotMatch`. A failed
+  precondition (`put()` → `null`) returns **`412 Precondition Failed`**.
+- **Device-cookie CAS** (`checkCookieCas`) writes the non-stale cookie atomically
+  with `onlyIf: { etagMatches: existing.etag }`; a lost race returns **`409`**.
+- **Row-level `updated_at` guard** (`handlePutRow`) writes atomically the same way
+  and returns **`409`** on a lost race, *before* touching the manifest.
+- **CORS** `Access-Control-Allow-Headers` now includes `If-Match`.
+
+`If-Match: *` / `If-None-Match: *` wildcards are treated as "no condition" (R2 has
+no bare-`etagMatches` equivalent); documented limitation, no client sends them on
+PUT. The row manifest remains a non-atomic read-modify-write (derived data,
+rebuildable from rows) — out of scope.
+
+Blueprint: `docs/planning/SR05_STAGING_ATOMIC_CAS_PHASE1.md` (33 assertions, groups
+A–E). Tests: `worker/test/sr05_conditional_put.test.ts` (17) +
+`worker/test/sr05_cookie_row_atomic_cas.test.ts` (16) against a stateful
+`worker/test/fake_r2.ts` `FakeR2Bucket` that models R2's conditional-put semantics.
+All 33 GREEN; full hermetic suite 72/72; `tsc` clean on touched files.

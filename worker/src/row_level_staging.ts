@@ -217,9 +217,20 @@ export async function handlePutRow(request: Request, env: RowLevelEnv, path: str
 				headers: { 'Content-Type': 'application/json' },
 			});
 		}
+		// SR-05: write atomically — condition on the etag we just read so a
+		// concurrent writer can't slip in between the read and write.
+		const result = await env.PHPOC_BUCKET.put(rowKey(info.base, info.activityId), JSON.stringify(body), {
+			onlyIf: { etagMatches: existing.etag },
+		});
+		if (result === null) {
+			return new Response(JSON.stringify({ error: 'Conflict: row changed concurrently' }), {
+				status: 409,
+				headers: { 'Content-Type': 'application/json' },
+			});
+		}
+	} else {
+		await env.PHPOC_BUCKET.put(rowKey(info.base, info.activityId), JSON.stringify(body));
 	}
-
-	await env.PHPOC_BUCKET.put(rowKey(info.base, info.activityId), JSON.stringify(body));
 
 	const manifest = await readManifest(env, info.base);
 	await writeManifest(env, info.base, addRowToManifest(manifest, row));
