@@ -741,37 +741,17 @@ export class SyncService {
 
     const remoteCookie = DeviceCookie.parseRemote(remoteCookieRaw);
     if (remoteCookie && DeviceCookie.matches(localCookie, remoteCookie)) {
-      // Same device session — fast path with hash index Tier 1 check
-      const mk = this._crypto.getMasterKey();
-      if (mk) {
-        // Pull remote staging hash index SHA-256 for Tier 1 fast path
-        let skipPush = false;
-        try {
-          const remoteShaRaw = await this._transport.pull(REMOTE_STAGING_HASH_INDEX_SHA256);
-          if (remoteShaRaw !== null) {
-            const remoteSha = new TextDecoder().decode(remoteShaRaw);
-            const localIdx = await this._local.readHashIndex();
-            if (localIdx) {
-              // Compute local encrypted SHA-256 to match remote (remote stores
-              // SHA-256 of the ENCRYPTED blob for Tier 1 comparison)
-              const localJson = JSON.stringify(localIdx);
-              const obfuscatedB64 = this._crypto.obfuscateBlob(localJson, mk);
-              const idxBytes = base64ToBytes(obfuscatedB64);
-              const localEncryptedSha = this._crypto.sha256(new TextDecoder().decode(idxBytes));
-              if (localEncryptedSha === remoteSha) {
-                skipPush = true;
-              }
-            }
-          }
-        } catch {
-          // Hash index pull failed — fall through to full push
-        }
-        if (!skipPush) {
-          await this.pushBlobOnly(mk);
-        }
+      // P3 read-flow hash gate: skip the blob I/O when the remote staging_hash
+      // already matches the local last_seen_hash (nothing changed).
+      const remoteHash = remoteCookie.staging_hash;
+      const lastSeen = localCookie.last_seen_hash;
+      if (remoteHash && lastSeen && remoteHash === lastSeen) {
+        await this._touchLocalCookie();
+        return SyncResult.READY;
       }
-      await this._touchLocalCookie();
-      return SyncResult.READY;
+      // Different or missing hash → fall through to the auth gate, which
+      // routes to _reconcileAndClaim (pull + merge + push).
+      return null;
     }
 
     // Remote cookie parsed but specifiers differ → auth gate with mismatch flag.

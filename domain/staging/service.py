@@ -576,8 +576,16 @@ class StagingService:
         meta_path.write_text(json.dumps(local_cookie))
         return specifier
 
-    def _push_on_fast_path(self, local_cookie: dict):
+    def _push_on_fast_path(self, local_cookie: dict, *, remote_unchanged: bool = False):
         """Pull remote blob, merge, push back, and touch cookie.
+
+        ``remote_unchanged`` (P3 read-flow hash gate) is a hint that the remote
+        cookie's ``staging_hash`` still matches the local ``last_seen_hash`` (the
+        remote still holds this client's last push). The pull is actually skipped
+        only when that hint holds AND the local has pending changes to push (a
+        pure push — no remote-change detection needed). When the local is
+        unchanged, the pull is still performed so a concurrent remote change is
+        detected and merged (F3).
 
         Called when local and remote cookie specifiers match (same device
         session). Even when specifiers match, another client (e.g. web)
@@ -611,10 +619,16 @@ class StagingService:
             or pre_merge_hash != last_hash
         )
 
-        try:
-            remote_blob = self._remote.pull(master_key=mk)
-        except Exception:
+        # P3: skip the pull only when the remote is confidently unchanged AND
+        # we have local changes to push. When local is unchanged, the pull is
+        # still needed to detect a concurrent remote change (merge, F3).
+        if remote_unchanged and local_changed:
             remote_blob = None
+        else:
+            try:
+                remote_blob = self._remote.pull(master_key=mk)
+            except Exception:
+                remote_blob = None
 
         if remote_blob is not None and remote_blob is not BLOB_KEY_MISMATCH and "entries" in remote_blob:
             try:
@@ -794,10 +808,15 @@ class StagingService:
             if remote_cookie_raw is not None:
                 remote_cookie = DeviceCookie.parse_remote(remote_cookie_raw)
                 if remote_cookie and DeviceCookie.matches(local_cookie, remote_cookie):
+                    # P3 read-flow hash gate: when the remote staging_hash still
+                    # matches the local last_seen_hash (nothing changed since last
+                    # reconcile), skip the blob PULL in the fast path — but still
+                    # push any pending local writes.
+                    remote_hash = remote_cookie.get("staging_hash")
+                    last_seen = self._read_last_seen_hash()
+                    remote_unchanged = bool(remote_hash and last_seen and remote_hash == last_seen)
                     # Same device session — fast path
-                    # Push local staging blob to remote (full replace), then
-                    # optionally touch the local cookie (10% window check)
-                    self._push_on_fast_path(local_cookie)
+                    self._push_on_fast_path(local_cookie, remote_unchanged=remote_unchanged)
                     return SyncCheckResult.READY
                 if remote_cookie is not None:
                     # Remote cookie parsed successfully but specifiers differ

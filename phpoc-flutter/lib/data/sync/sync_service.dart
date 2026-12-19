@@ -507,6 +507,14 @@ class SyncService {
 
         if (remoteCookie != null) {
           if (_cookie.matches(localCookie, remoteCookie)) {
+            // P3 read-flow hash gate: skip the blob I/O when the remote
+            // staging_hash already matches the local last_seen_hash.
+            final remoteHash = remoteCookie['staging_hash'] as String?;
+            final lastSeen = localCookie['last_seen_hash'] as String?;
+            if (remoteHash != null && lastSeen != null && remoteHash == lastSeen) {
+              _lastPushAt = DateTime.now().millisecondsSinceEpoch;
+              return SyncCheckResult.ready;
+            }
             // Cookie match → fast path (row-level hash-index comparison).
             await _fastPathRowLevel();
             _lastPushAt = DateTime.now().millisecondsSinceEpoch;

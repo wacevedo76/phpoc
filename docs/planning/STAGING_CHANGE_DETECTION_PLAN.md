@@ -289,7 +289,7 @@ digest) consumed by all three clients to prove byte-parity:
    monotonic guard, Python public `generate_specifier()`, fast-path DS5 docstrings corrected,
    `testdata/c2_*` churn confirmed benign) + Flutter `_touchLocalCookie` baseline-drop fix.
    Committed `537c5c6`.
-4. **P3 — read flow** (hash gate in `check_and_sync` / `_fastPath*`), group G.
+4. **P3 — read flow** (hash gate in `check_and_sync` / `_fastPath*`), group G. **Phases 1–4 COMPLETE (2026-12-18):** `STAGING_READ_FLOW_HASH_GATE_PHASE1.md` (18 assertions G1–G18). GREEN all three clients (Python 6/6 · Web 6/6 · Flutter 6/6) + full regressions clean (Python 2792/2skip · Web sync suites · Flutter sync 522).
 5. **P4 — polling removal + hash unification** (retire Flutter 5 s timer, CLI 60 s poll, F3 /
    Web encrypted-index hashes), group I.
 6. **P5 — cross-client E2E** against the live Worker (mirror CCS-4 pairs): confirm the cookie

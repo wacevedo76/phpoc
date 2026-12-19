@@ -2938,7 +2938,7 @@ human-paced).
   (the cookie is a single-owner singleton, so one global counter suffices — resolves the
   previously-open D-C4-1). A writer sets `seq = last_seen_seq + 1` (from its last pull/claim);
   a `409` triggers re-pull + re-merge + one retry (or reauth if ownership changed).
-- **Implemented:** P0 (canonical `staging_hash` + parity vectors V1–V4), P1 (cookie schema + Worker CAS), P2 (mutation-flow wiring + specifier-stability I5) — 4-phase TDD complete (Phase 3 GREEN `fb48737`, Phase 4 REFACTOR 2026-11-15). Remaining: P3 read-flow hash gate, P4 polling removal + hash unification, P5 live Worker CAS E2E (all deferred out of P2 scope in the blueprint).
+- **Implemented:** P0 (canonical `staging_hash` + parity vectors V1–V4), P1 (cookie schema + Worker CAS), P2 (mutation-flow wiring + specifier-stability I5) — 4-phase TDD complete (Phase 3 GREEN `fb48737`, Phase 4 REFACTOR 2026-11-15). P3 read-flow hash gate COMPLETE (2026-12-18); remaining: P4 polling removal + hash unification, P5 live Worker CAS E2E.
 
 ### Related
 

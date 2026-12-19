@@ -519,7 +519,9 @@ async function fastPathCheck({ localIndex, remoteIndex, buildRemote, mk = MK }) 
 async function groupC() {
   console.log('\n── Group C: Tier-1 structured fast path ──');
 
-  // C1 (🟢 guard) — identical local/remote hash indexes → READY, no blob push.
+  // C1 (🟢 guard, updated for P3) — matching specifier with NO cookie
+  // staging_hash (legacy client) → the hash gate treats it as "changed" and
+  // reconciles (pull+merge+push) rather than skipping on the hash index.
   {
     const localIndex = [{ id: 'act-X', status: 'active' }];
     const { sync, transport } = await fastPathCheck({
@@ -528,8 +530,9 @@ async function groupC() {
       buildRemote: true,
     });
     const result = await sync.checkAndSync();
-    t.assertEq(result, SyncResult.READY, 'C1. identical hash indexes → READY (fast path)');
-    t.assertEq(transport.pushCount(REMOTE_STAGING_BLOB), 0, 'C1b. identical index → no blob push');
+    t.assertEq(result, SyncResult.READY, 'C1. missing cookie hash → READY (reconcile)');
+    t.assert(transport.pushCount(REMOTE_STAGING_BLOB) >= 1,
+      'C1b. missing cookie hash → blob reconciled (pushed)');
   }
 
   // C2 (🟢 guard) — status-only change (same ids, different status) forces a push.
