@@ -38,6 +38,7 @@ class ConfigManager:
             "ledger_path": None,
             "transport": "git",
             "git_remote_url": None,
+            "auto_reconcile_ledger": True,
         },
         "http": {
             "provider": None,   # "cloudflare", "generic", or None

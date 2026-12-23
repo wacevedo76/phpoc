@@ -84,10 +84,9 @@ void main() {
         encryptFields: {'comment'},
       );
       final row = await svc.stagingStore.getRow(id);
-      final act = _activity(row!);
-      expect(act['encrypted_fields'], ['comment']);
+      expect(row!['encrypted_fields'], ['comment']);
       // boolean preserved alongside the scope (backward compat)
-      expect(act['has_encrypted_fields'], isTrue);
+      expect(row['has_encrypted_fields'], isTrue);
     });
 
     test('A2: capture(encryptFields:{comment}) scope is exactly {comment}', () async {
@@ -99,21 +98,18 @@ void main() {
         encryptFields: {'comment'},
       );
       final row = await svc.stagingStore.getRow(id);
-      final act = _activity(row!);
-      expect(act['encrypted_fields'], ['comment']);
+      expect(row!['encrypted_fields'], ['comment']);
       // title/tags are not in the scope
-      expect(act['encrypted_fields'], isNot(contains('title')));
-      expect(act['encrypted_fields'], isNot(contains('tags')));
+      expect(row['encrypted_fields'], isNot(contains('title')));
+      expect(row['encrypted_fields'], isNot(contains('tags')));
     });
 
     test('A3: capture(encryptFields:{}) records no scope, flag false', () async {
       final svc = await _makeSync();
       final id = await svc.capture(title: 'Plain', encryptFields: {});
       final row = await svc.stagingStore.getRow(id);
-      final act = _activity(row!);
-      final scope = act['encrypted_fields'] as List?;
+      final scope = row!['encrypted_fields'] as List?;
       expect(scope == null || scope.isEmpty, isTrue);
-      expect(act['has_encrypted_fields'], isNot(isTrue));
       expect(row['has_encrypted_fields'], isNot(isTrue));
     });
 
@@ -127,8 +123,7 @@ void main() {
         encryptFields: {'title', 'tags', 'comment'},
       );
       final row = await svc.stagingStore.getRow(id);
-      final act = _activity(row!);
-      expect(act['encrypted_fields'], ['comment', 'tags', 'title']);
+      expect(row!['encrypted_fields'], ['comment', 'tags', 'title']);
     });
 
     test('A5: has_encrypted_fields true iff scope non-empty', () async {
@@ -139,7 +134,6 @@ void main() {
       );
       final scopedRow = await svc.stagingStore.getRow(scopedId);
       expect(scopedRow!['has_encrypted_fields'], isTrue);
-      expect(_activity(scopedRow)['has_encrypted_fields'], isTrue);
 
       final plainId = await svc.capture(title: 'Plain', encryptFields: {});
       final plainRow = await svc.stagingStore.getRow(plainId);
@@ -154,7 +148,7 @@ void main() {
         startEpoch: 1700000000000,
       );
       final row = await svc.stagingStore.getRow(id);
-      final scope = (_activity(row!)['encrypted_fields'] as List).cast<String>();
+      final scope = (row!['encrypted_fields'] as List).cast<String>();
       for (final structural in ['start_epoch', 'end_epoch', 'pauses', 'duration']) {
         expect(scope, isNot(contains(structural)));
       }
@@ -171,8 +165,8 @@ void main() {
       await svc.modify(id, {'comment': 'now secret'}, encryptFields: {'comment'});
       final row = await svc.stagingStore.getRow(id);
       final act = _activity(row!);
-      expect(act['encrypted_fields'], ['comment']);
-      expect(act['encrypted_fields'], isNot(contains('title')));
+      expect(row['encrypted_fields'], ['comment']);
+      expect(row['encrypted_fields'], isNot(contains('title')));
       expect(act['comment'], 'now secret');
     });
 
@@ -185,10 +179,9 @@ void main() {
       );
       await svc.modify(id, {'comment': 'now public'}, encryptFields: {});
       final row = await svc.stagingStore.getRow(id);
-      final act = _activity(row!);
-      final scope = act['encrypted_fields'] as List?;
+      final scope = row!['encrypted_fields'] as List?;
       expect(scope == null || scope.isEmpty, isTrue);
-      expect(act['has_encrypted_fields'], isNot(isTrue));
+      expect(row['has_encrypted_fields'], isNot(isTrue));
     });
 
     test('A9: capture(encryptFields:{title}) does not imply duration', () async {
@@ -198,7 +191,7 @@ void main() {
         encryptFields: {'title'},
       );
       final row = await svc.stagingStore.getRow(id);
-      final scope = (_activity(row!)['encrypted_fields'] as List).cast<String>();
+      final scope = (row!['encrypted_fields'] as List).cast<String>();
       expect(scope, ['title']);
       expect(scope, isNot(contains('duration')));
     });
@@ -217,7 +210,7 @@ void main() {
         encryptFields: {'title', 'comment'},
       );
       final row = await svc.stagingStore.getRow(id);
-      expect(_activity(row!)['encrypted_fields'], ['comment', 'title']);
+      expect(row!['encrypted_fields'], ['comment', 'title']);
     });
 
     test('B2: partial scope {title,comment} keeps tags plaintext', () async {
@@ -229,7 +222,7 @@ void main() {
         encryptFields: {'title', 'comment'},
       );
       final row = await svc.stagingStore.getRow(id);
-      final scope = (_activity(row!)['encrypted_fields'] as List).cast<String>();
+      final scope = (row!['encrypted_fields'] as List).cast<String>();
       expect(scope, ['comment', 'title']);
       expect(scope, isNot(contains('tags')));
     });
@@ -269,9 +262,8 @@ void main() {
         encryptFields: {},
       );
       final row = await svc.stagingStore.getRow(id);
-      final act = _activity(row!);
-      expect(act['has_encrypted_fields'], isNot(isTrue));
-      final scope = act['encrypted_fields'] as List?;
+      expect(row!['has_encrypted_fields'], isNot(isTrue));
+      final scope = row['encrypted_fields'] as List?;
       expect(scope == null || scope.isEmpty, isTrue);
     });
 
@@ -286,14 +278,13 @@ void main() {
       final row = await svc.stagingStore.getRow(id);
       final act = _activity(row!);
       expect(act['comment'], 'hidden note');
-      expect(act['encrypted_fields'], ['comment']);
+      expect(row!['encrypted_fields'], ['comment']);
     });
 
-    test('B7: canonical staging hash stays deterministic with a scope present',
-        () async {
-      // Risk flag (ADR-034): `encrypted_fields` must be added to the canonical
-      // activity map at a pinned sorted-key position without breaking the
-      // byte-identical staging hash. dtoToCanonicalRow must carry the scope.
+    test('B7: canonical staging hash ignores the scope (Option 3)', () async {
+      // SR-11 Option 3: the per-field scope is out-of-band — it must NOT reach
+      // the canonical activity map (pinned 15-key form), so the staging hash
+      // stays byte-identical across clients regardless of scope.
       final dto = <String, dynamic>{
         'activity_id': 'a1',
         'entry_id': 'a1',
@@ -312,8 +303,9 @@ void main() {
       };
       final row = dtoToCanonicalRow(dto, deviceId: 'dev1', now: 0);
       final act = json.decode(row['activity']) as Map<String, dynamic>;
-      // Scope must reach the canonical activity map (pinned key position).
-      expect(act['encrypted_fields'], ['comment', 'title']);
+      // Scope must NOT reach the canonical activity map (SR-11 Option 3).
+      expect(act.containsKey('encrypted_fields'), isFalse);
+      expect(act.containsKey('has_encrypted_fields'), isFalse);
       // Deterministic: two identical rows hash identically.
       final row2 = dtoToCanonicalRow(dto, deviceId: 'dev1', now: 0);
       expect(computeStagingHash([row]), computeStagingHash([row2]));

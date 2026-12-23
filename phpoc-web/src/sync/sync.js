@@ -72,7 +72,7 @@ import {
   LOCAL_HASH_INDEX,
   LOCAL_STAGING_HASH_INDEX,
 } from './keys.js';
-import { buildHashIndex } from './hash_index.js';
+import { buildHashIndex, checkLedgerState, reconcileAction } from './hash_index.js';
 import { buildStagingHashIndex } from './staging_hash_index.js';
 import { WorkerImportSource } from './remote_import.js';
 
@@ -160,6 +160,8 @@ export class SyncService {
     this._transport = transport || null;
     /** @private */
     this._cookieTtlMinutes = options.cookieTtlMinutes ?? DEFAULT_COOKIE_TTL;
+    /** @public — cross-client ledger reconcile toggle (default on) */
+    this.autoReconcileLedger = options.autoReconcileLedger ?? true;
 
     // Build sub-modules
     /** @private */
@@ -890,11 +892,12 @@ export class SyncService {
     if (!this._transport || !this._crypto || !this._crypto.getMasterKey) return;
     try {
       const localBlocks = (await this._storage.get(LOCAL_LEDGER_BLOCKS)) || [];
-      const localCount = Array.isArray(localBlocks) ? localBlocks.length : 0;
 
-      // Freshness gate: only fetch when the remote chain is actually longer.
-      const remoteCount = await WorkerImportSource.checkForRemoteChain(this._transport);
-      if (remoteCount <= localCount) return;
+      // Cross-client state check: hash-index compare (detects same-length
+      // divergence, which the old block-count gate missed). Warn-and-defer.
+      const state = await checkLedgerState(this._transport, localBlocks);
+      const action = reconcileAction(state, this.autoReconcileLedger);
+      if (action !== 'pull') return; // divergence / toggle-off → defer
 
       const chain = await WorkerImportSource.fetchChain(
         this._transport, this._crypto, masterKeyHex

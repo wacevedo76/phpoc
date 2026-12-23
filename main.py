@@ -186,6 +186,10 @@ def main():
     # Verify command
     subparsers.add_parser("verify", help="Verify ledger integrity")
 
+    # Status / Check command (cross-client ledger state check)
+    subparsers.add_parser("status", help="Check local↔remote ledger sync state")
+    subparsers.add_parser("check", help="Alias for `status`")
+
     # Rotate-keys command (I-01) — soft by default, --full for hard rotation
     rotate_p = subparsers.add_parser(
         "rotate-keys",
@@ -650,7 +654,7 @@ def main():
     
     # Read-only commands that SHOULD use a cached session if available
     # but can proceed without one (cookie-based auth handles remote access).
-    read_commands = ["list", "view", "tags"]
+    read_commands = ["list", "view", "tags", "status", "check"]
     
     crypto = None
     if args.command in require_auth:
@@ -804,6 +808,14 @@ def main():
     elif args.command == "verify":
         result = ledger.verify()
         print(result)
+    elif args.command in ("status", "check"):
+        from phpoc_cli.status import run_status
+        from domain.ledger.remote_sync import RemoteLedgerSync
+        local_chain = ledger_engine.chain.read_all() if ledger_engine else []
+        if transport is None:
+            print("Remote not configured — no transport available.")
+        else:
+            print(run_status(RemoteLedgerSync(transport, master_key=None), local_chain))
     elif args.command == "rotate-keys":
         # I-01 Master Key rotation — escape-hatch parity with the Flutter C-2
         # re-key, driven from the trusted CLI so a user can rotate the key set

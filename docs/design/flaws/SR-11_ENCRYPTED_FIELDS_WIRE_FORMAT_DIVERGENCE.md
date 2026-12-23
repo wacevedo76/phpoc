@@ -1,6 +1,6 @@
 # SR-11 — `encrypted_fields` Is a Flutter-Only Wire-Format Key
 
-> **Status:** 🟡 OPEN (needs cross-client decision)
+> **Status:** ✅ RESOLVED (2026-12, Option 3)
 > **Severity:** 🟡 Medium
 > **Category:** `wire-format` · `cross-client-parity` · `staging-hash`
 > **Confirmed:** 2026-12-15 (introduced by SR-02 Phase 3 GREEN)
@@ -63,7 +63,16 @@ Low (option 3) to High (option 1) — depends on the chosen cross-client strateg
 
 - 2026-12-15: discovered during SR-02 Phase 3 implementation; scope serialized as
   a Flutter-only key to satisfy the locked Phase 2 tests (D1–D4, B7).
+- 2026-12: 4-phase TDD (`docs/planning/flutter/SR10_SR11_PARITY_PHASE1.md`) —
+  Option 3 chosen (remove the leak, accept scope asymmetry).
 
 ## Resolution
 
-_(to be filled when resolved)_
+✅ **RESOLVED (2026-12, Option 3).** Removed the Flutter-only leak; the per-field
+scope stays out-of-band (top-level row field, like `has_encrypted_fields` already
+was). `staging_hash.dart dtoToCanonicalRow()` no longer emits `encrypted_fields`
+into the canonical `activity` map (restores the pinned 15-key form + P0 staging-hash
+parity); `_buildActivityData()`/`modify()` no longer write scope keys into the
+`activity` blob. SR-02 B7 inverted; 12 new tests incl. a Python-computed golden
+hash (`aaa9f5bf…`). **Follow-up logged in BACKLOG:** proper cross-client per-field
+encryption (Option 1 — extend Python + Web to carry + honor `encrypted_fields`).

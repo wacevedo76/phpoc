@@ -3,7 +3,8 @@ import 'dart:convert';
 import 'package:phpoc_flutter/core/crypto/crypto_service.dart';
 import 'package:phpoc_flutter/data/ledger/chain.dart';
 import 'package:phpoc_flutter/data/ledger/helpers.dart'
-    show getBlockHash, computeEntryHash, computeContentHash, epochToDate;
+    show getBlockHash, computeEntryHash, computeContentHash, epochToDate,
+        normalizeTags;
 import 'package:phpoc_flutter/data/ledger/index_manager.dart';
 import 'package:phpoc_flutter/data/ledger/summary_policy.dart';
 
@@ -460,7 +461,9 @@ class LedgerEngine {
       }
       if (scope.contains('tags')) {
         final tags = data['tags'] as List<dynamic>? ?? <String>[];
-        data['tags_enc'] = crypto.encryptWithCachedKey(jsonEncode(tags));
+        data['tags_enc'] = crypto.encryptWithCachedKey(
+          jsonEncode(normalizeTags(tags)),
+        );
         data.remove('tags');
       }
       if (scope.contains('comment')) {

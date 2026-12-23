@@ -14,6 +14,7 @@
  */
 
 import { getBlockHash } from '../ledger/utils.js';
+import { sha256Hex } from '../crypto/sha256.js';
 
 /**
  * Build a hash index array from a ledger chain.
@@ -88,4 +89,95 @@ export function compareHashIndexes(local, remote) {
 
   // Identical
   return { forkType: 'none' };
+}
+
+const REMOTE_HASH_INDEX = 'ledger/hash_index.json';
+const REMOTE_HASH_INDEX_SHA256 = 'ledger/hash_index.sha256';
+
+/**
+ * Unified cross-client ledger state check (side-effect-free step zero).
+ *
+ * Pulls the plaintext `ledger/hash_index.json` (+ `.sha256` sidecar), verifies
+ * integrity, compares against the local chain, and returns the canonical
+ * snake_case 6-field result:
+ *
+ *   { remote_exists, in_sync, fork_type, fork_index, local_count, remote_count }
+ *
+ * `remote_exists` = hash index present AND SHA-256 valid. `in_sync` =
+ * `fork_type === 'none'`. Reads only the two hash-index files — never writes
+ * blocks/blobs. Maps `compareHashIndexes`' camelCase to snake_case.
+ *
+ * @param {object} remoteTransport - transport with `pull(path)` → Uint8Array|null.
+ * @param {object[]} localChain - local ledger chain (array of block dicts).
+ * @returns {Promise<object>} snake_case 6-field result.
+ */
+export async function checkLedgerState(remoteTransport, localChain) {
+  const local = buildHashIndex(localChain);
+  const noRemote = {
+    remote_exists: false,
+    in_sync: false,
+    fork_type: null,
+    fork_index: null,
+    local_count: local.length,
+    remote_count: 0,
+  };
+
+  let raw;
+  let shaRaw;
+  try {
+    raw = await remoteTransport.pull(REMOTE_HASH_INDEX);
+    shaRaw = await remoteTransport.pull(REMOTE_HASH_INDEX_SHA256);
+  } catch (_) {
+    return noRemote;
+  }
+
+  if (raw == null || shaRaw == null) {
+    return noRemote;
+  }
+
+  const json = new TextDecoder().decode(raw);
+  const sidecar = new TextDecoder().decode(shaRaw).trim().toLowerCase();
+  if (sha256Hex(json) !== sidecar) {
+    return noRemote;
+  }
+
+  let remote;
+  try {
+    remote = JSON.parse(json);
+  } catch (_) {
+    return noRemote;
+  }
+  if (!Array.isArray(remote)) {
+    return noRemote;
+  }
+
+  const cmp = compareHashIndexes(local, remote);
+  return {
+    remote_exists: true,
+    in_sync: cmp.forkType === 'none',
+    fork_type: cmp.forkType,
+    fork_index: cmp.forkIndex ?? null,
+    local_count: local.length,
+    remote_count: remote.length,
+  };
+}
+
+/**
+ * Decide the reconcile action for a `checkLedgerState` result (warn-and-defer).
+ *
+ *   'none' / in-sync → 'none'
+ *   'linear_remote'   → 'pull' (auto) or 'warn' (toggle off)
+ *   'linear_local'    → 'push' (auto) or 'warn' (toggle off)
+ *   'divergent' / 'genesis_mismatch' → 'warn' (never auto-merge)
+ *
+ * @param {object} state - a `checkLedgerState` result.
+ * @param {boolean} [autoReconcile=true] - the `auto_reconcile_ledger` toggle.
+ * @returns {'none'|'pull'|'push'|'warn'}
+ */
+export function reconcileAction(state, autoReconcile = true) {
+  if (state.remote_exists !== true) return 'none';
+  if (state.in_sync === true) return 'none';
+  if (state.fork_type === 'linear_remote') return autoReconcile ? 'pull' : 'warn';
+  if (state.fork_type === 'linear_local') return autoReconcile ? 'push' : 'warn';
+  return 'warn'; // divergent / genesis_mismatch
 }

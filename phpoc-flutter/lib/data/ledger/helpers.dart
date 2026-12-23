@@ -270,3 +270,21 @@ String hexToSecret(String hex) {
       int.parse(hex.substring(i, i + 2), radix: 16),
   ]);
 }
+
+/// Normalize tags to match Python `_normalize_tags`
+/// (`domain/staging/local_cache.py`) and Web `_normalizeTags`
+/// (`phpoc-web/src/sync/local_cache.js`) byte-for-byte:
+/// lowercase → strip → dedup (case-insensitive) → remove empties → sort.
+List<String> normalizeTags(dynamic tags) {
+  if (tags is! List) return const <String>[];
+  final seen = <String>{};
+  final result = <String>[];
+  for (final t in tags) {
+    final clean = t.toString().trim().toLowerCase();
+    if (clean.isNotEmpty && seen.add(clean)) {
+      result.add(clean);
+    }
+  }
+  result.sort();
+  return result;
+}

@@ -37,11 +37,6 @@ String _deriveStatusFromDto(Map<String, dynamic> dto) {
   return 'active';
 }
 
-/// Sort the per-field encryption scope list for deterministic serialization
-/// (SR-02 D2).
-List<String> _sortedScope(List<dynamic> encryptedFields) =>
-    (List<String>.from(encryptedFields.whereType<String>()))..sort();
-
 /// Convert a legacy staging DTO to a canonical staging row.
 ///
 /// Canonical rows store activity data as a JSON string under the `activity`
@@ -83,13 +78,6 @@ Map<String, dynamic> dtoToCanonicalRow(
     'end_device_uuid': dto['end_device_uuid'] ?? '',
     'block_index': dto['block_index'],
   };
-
-  // SR-02: carry the per-field encryption scope (when present and non-empty)
-  // so it survives the canonical round-trip. Sorted for determinism (D2).
-  final encryptedFields = dto['encrypted_fields'];
-  if (encryptedFields is List && encryptedFields.isNotEmpty) {
-    activity['encrypted_fields'] = _sortedScope(encryptedFields);
-  }
 
   return <String, dynamic>{
     'activity_id': dto['activity_id'] ?? dto['entry_id'] ?? '',

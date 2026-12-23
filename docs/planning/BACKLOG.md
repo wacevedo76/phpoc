@@ -1,6 +1,6 @@
 # PHPOC Backlog — Active Issue Queue
 
-> **Last updated:** 2026-12-15
+> **Last updated:** 2026-12-22
 > **Sources:** `docs/design/flaws/ISSUES_TO_ADDRESS.md` (17 I-issues + 8 SR findings),
 > `docs/design/flaws/PHPSPEC-Design_Flaws.md` (13 flaws + 4 observations).
 > This document is the single active queue; `ISSUES_TO_ADDRESS.md` remains the detailed index + lifecycle home for the SR findings.
@@ -28,10 +28,14 @@ Confirmed by source-level review against the codebase (external LLM review, inde
 | SR-07 | ✅ Fixed | Worker fails open when `PHPOC_API_KEY` unset → now fails closed (`503`) via `worker/src/auth.ts`; `/health` reports `authConfigured` | Low | — | ✅ **4-phase TDD complete (2026-12-17):** 30 assertions GREEN (pure 9 + hermetic router 21) |
 | SR-08 | 🟢 Fixed | Genesis replacement rewires `prev_hash` without re-sealing | Low | — | ✅ 4-phase TDD complete (2026-12-14, handled with SR-06) |
 | SR-09 | 🟢 Fixed | Legacy short-format decrypt key-disambiguation heuristic is non-deterministic (~4% wrong plaintext / flaky F1) | Low | — | ✅ **4-phase TDD complete (2026-12-16):** `^\d{10,13}$` plausible-epoch predicate wired into Rust Path 4 + Dart Path 3 (Python unchanged). All 30 assertions GREEN (Rust 17 / Flutter 10 / Python 3); F1 deterministic. |
+| SR-10 | ✅ Fixed | Flutter tag normalization diverges from Python — row-level capture stored `tags` verbatim + `_prepareEntries` encrypted unsorted; Python normalizes (lowercase/strip/dedup/sort) at capture → `tags_enc` ciphertext + entry-hash parity gap | Low–Med | — | Flaw `SR-10_FLUTTER_TAG_NORMALIZATION_DIVERGENCE.md` · 4-phase TDD complete (2026-12) |
+| SR-11 | ✅ Fixed | `encrypted_fields` scope key was Flutter-only (SR-02 serialized a sorted scope list; Python/Web use `has_encrypted_fields`) → staging-hash + scope-loss divergence on cross-client round-trips | Med | — **Option 3 (remove the leak, accept scope asymmetry)** | Flaw `SR-11_ENCRYPTED_FIELDS_WIRE_FORMAT_DIVERGENCE.md` · 4-phase TDD complete (2026-12) |
 
-**Recommended attack order:** SR-01 → SR-04 → SR-06 → SR-03 → SR-05 → SR-07 → SR-02 → SR-08.
+**Recommended attack order:** SR-01 → SR-04 → SR-06 → SR-03 → SR-05 → SR-07 → SR-02 → SR-08 → SR-09 → SR-11 → SR-10 (all but SR-02-plaintext-at-rest now fixed).
 
-**Next action:** SR-01 ✅ fixed (2026-12-10). SR-04 ✅ fixed (2026-12-14). SR-06 + SR-08 ✅ FIXED (2026-12-14, 4-phase TDD). SR-03 ✅ fixed (2026-12-15). **SR-02 🟡 partially fixed (2026-12-15, 4-phase TDD complete — Phase 4 REFACTOR done):** per-field scope honored end-to-end in Flutter; remaining = plaintext-at-rest (overlaps I-03) + SR-11 cross-client scope. **SR-09 🟢 FIXED (2026-12-16, 4-phase TDD complete):** deterministic `^\d{10,13}$` predicate replaces the `int.parse`/`parse::<i64>()` sniff. **SR-07 🟢 FIXED (2026-12-17, 4-phase TDD complete):** Worker fails closed (`503`) when `PHPOC_API_KEY` unset — auth in `worker/src/auth.ts`, `/health` reports `authConfigured`. **SR-05 ✅ FIXED (2026-12-17, 4-phase TDD complete):** staging writes now atomic — `If-Match`/`If-None-Match` → 412, cookie `seq` + row `updated_at` guards use `onlyIf.etagMatches` → 409 on race. **Next: SR-11 (cross-client scope decision), SR-10 (tag normalization).**
+**Follow-up (logged 2026-12):** proper cross-client per-field encryption — SR-11 Option 1 (extend Python + Web to carry `encrypted_fields` and honor per-field scope at commit, making it a real cross-client contract). Deferred while SR-11 is resolved via Option 3 (remove the leak + accept scope asymmetry). Revisit after the cross-client ledger state-check primitive ships.
+
+**Next action:** SR-01 ✅ fixed (2026-12-10). SR-04 ✅ fixed (2026-12-14). SR-06 + SR-08 ✅ FIXED (2026-12-14, 4-phase TDD). SR-03 ✅ fixed (2026-12-15). **SR-02 🟡 partially fixed (2026-12-15, 4-phase TDD complete — Phase 4 REFACTOR done):** per-field scope honored end-to-end in Flutter; remaining = plaintext-at-rest (overlaps I-03). **SR-09 🟢 FIXED (2026-12-16, 4-phase TDD complete):** deterministic `^\d{10,13}$` predicate replaces the `int.parse`/`parse::<i64>()` sniff. **SR-07 🟢 FIXED (2026-12-17, 4-phase TDD complete):** Worker fails closed (`503`) when `PHPOC_API_KEY` unset — auth in `worker/src/auth.ts`, `/health` reports `authConfigured`. **SR-05 ✅ FIXED (2026-12-17, 4-phase TDD complete):** staging writes now atomic — `If-Match`/`If-None-Match` → 412, cookie `seq` + row `updated_at` guards use `onlyIf.etagMatches` → 409 on race. **SR-10 ✅ FIXED (2026-12, 4-phase TDD) + SR-11 ✅ FIXED (2026-12, Option 3, 4-phase TDD):** Flutter tag normalization converges on Python; `encrypted_fields` removed from the canonical staging form. Remaining security findings: none open (SR-02 plaintext-at-rest overlaps I-03; proper cross-client per-field encryption = Option 1 follow-up above).
 
 ---
 
@@ -41,12 +45,12 @@ Confirmed by source-level review against the codebase (external LLM review, inde
 
 ### 1. Cross-client ledger state-check on login/unlock (unblocks #2)
 
-**Plan:** `docs/planning/CROSS_CLIENT_LEDGER_STATE_CHECK_PLAN.md` (🔍 investigation done; 5 open questions)
-**Status:** 🔜 Active — findings only, no code yet. Pick up from `SESSION_HANDOFF.md` §"ACTIVE INVESTIGATION".
+**Plan:** `docs/planning/CROSS_CLIENT_LEDGER_STATE_CHECK_PLAN.md` (🔍 investigation) → `CROSS_CLIENT_LEDGER_STATE_CHECK_PHASE1.md` (Phase 1 blueprint, 37 assertions)
+**Status:** ✅ Complete (4-phase TDD, 2026-12) — primitive + CLI `ph status`/`ph check` + Web/Flutter handoff + `auto_reconcile_ledger` toggle. Unblocks #2.
 
 **What:** a unified, side-effect-free `checkLedgerState()` primitive (hash-index based) wired as a pre-flight on app launch / unlock / ownership-handoff (Web + Flutter) and as a `ph status`/sync-time check (CLI). Detects `none / linear_remote / linear_local / divergent / genesis_mismatch`, warns on divergence, and reconciles in the background (pull newer remote / push newer local). Closes the gap: Flutter's length-only freshness + Web's length-gated handoff both miss same-length divergence. Mechanism already exists (`compare_hash_indexes` / `ledger/hash_index.json`); only the uniform wiring is missing.
 
-**Open questions (answer before Phase 1 blueprint):** (1) shared primitive vs per-client wiring; (2) when it runs; (3) divergence = warn-and-defer vs merge-offer; (4) auto-push vs confirm; (5) "remote exists" = block files vs transport+key configured.
+**Open questions — RESOLVED (2026-12):** (1) one shared `checkLedgerState()` primitive; (2) auto on launch/unlock/handoff (Web+Flutter) + CLI `ph status`/`ph check`; (3) warn-and-defer (merge stays explicit); (4) `auto_reconcile_ledger` default `true`; (5) remote-exists = transport+key configured → `hash_index.json` present+valid.
 
 ### 2. Remove all legacy-format support (immediately after #1)
 
@@ -440,7 +444,7 @@ convergence-plan C4), add a monotonic `seq` + Worker CAS stale-write guard. Repl
 Unifies the CLI F3 `.last_push_hash` and Web encrypted-index SHA under one key-independent digest.
 Merge semantics unchanged (ADR-033 terminal-state / LWW / committed-filter).
 
-**Next action:** **P2 mutation/read wiring** — fill `staging_hash` on mutation (push-then-hash), read fast-path compare (`last_seen_hash` gate), then polling removal + hash unification (P3/P4).
+**Next action:** **P5 live Worker CAS E2E (J6–J10)** — deploy the staging Worker (`npx wrangler deploy -c wrangler.testing.toml`) + `PHPOC_API_KEY`, then run `worker/test/cookie_cas_live.test.ts`. Requires wrangler auth. (P0–P4 all COMPLETE; P5 is the last ADR-034 phase.)
 
 **Effort:** ~5.5 days (shared helper + parity vectors, cookie schema ×3 + Worker CAS, mutation/read
 wiring ×3, polling removal + hash unification, cross-client E2E). **Blocks:** nothing.

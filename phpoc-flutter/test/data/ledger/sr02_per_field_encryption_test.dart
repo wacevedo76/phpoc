@@ -184,7 +184,7 @@ void main() {
       final decrypted = engine.crypto.decryptWithCachedKey(
         data['tags_enc'] as String,
       );
-      expect(jsonDecode(decrypted), ['zeta', 'alpha']);
+      expect(jsonDecode(decrypted), ['alpha', 'zeta']); // SR-10: normalized+sorted
       // title stays plaintext
       expect(data['title'], 'Tags Only');
       expect(data.containsKey('title_enc'), isFalse);
@@ -456,7 +456,7 @@ void main() {
         ),
       ]);
       final data = revertedData(engine);
-      expect(data['tags'], ['b', 'a']);
+      expect(data['tags'], ['a', 'b']); // SR-10: normalized+sorted
       expect(data.containsKey('tags_enc'), isFalse);
     });
 

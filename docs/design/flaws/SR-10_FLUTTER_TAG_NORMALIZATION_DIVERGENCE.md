@@ -1,6 +1,6 @@
 # SR-10 — Flutter Tag Normalization Diverges from Python
 
-> **Status:** 🟡 OPEN (unresolved)
+> **Status:** ✅ RESOLVED (2026-12, 4-phase TDD)
 > **Severity:** 🟡 Medium
 > **Category:** `compat` · `parity` · `field-encryption`
 > **Confirmed:** 2026-12-15 (discovered during SR-02 Phase 2 test definition)
@@ -65,8 +65,15 @@ cross-client decision on the normalization contract.
 
 ## Exploration log
 
-_(to be filled during remediation)_
+- 2026-12: 4-phase TDD (`docs/planning/flutter/SR10_SR11_PARITY_PHASE1.md`).
+  Web verified already compliant (`local_cache.js _normalizeTags`); Flutter was
+  the only divergent client.
 
 ## Resolution
 
-_(to be filled when resolved)_
+✅ **RESOLVED (2026-12).** Converged Flutter on the existing Python/Web contract
+(PHPSPEC already documents `tags` as a "sorted list of lowercase, deduplicated
+tags"). Added `normalizeTags()` to `lib/data/ledger/helpers.dart` (byte-identical
+to Python `_normalize_tags` + Web `_normalizeTags`); wired into `sync_service.dart`
+`capture()`/`modify()` (via `_buildActivityData`) and `engine.dart` `_prepareEntries`
+(defense-in-depth for migrated/legacy rows). 18 new tests + 2 migrated ledger tests.

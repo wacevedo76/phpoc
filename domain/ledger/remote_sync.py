@@ -421,6 +421,44 @@ class RemoteLedgerSync:
 
         return {"fork_type": "none"}
 
+    def check_ledger_state(
+        self, local_hashes: Optional[List[str]]
+    ) -> Dict[str, Any]:
+        """Check local↔remote ledger sync state (unified step-zero primitive).
+
+        Composes :meth:`pull_hash_index` + :meth:`compare_hash_indexes` into a
+        side-effect-free 6-field result (snake_case):
+
+            {remote_exists, in_sync, fork_type, fork_index,
+             local_count, remote_count}
+
+        ``remote_exists`` is true iff a SHA-256-valid hash index exists on the
+        remote. ``in_sync`` is true iff ``fork_type == 'none'``. Only reads the
+        two hash-index files — never writes blocks/blobs.
+        """
+        local = local_hashes or []
+        hi = self.pull_hash_index()
+        if hi is None:
+            return {
+                "remote_exists": False,
+                "in_sync": False,
+                "fork_type": None,
+                "fork_index": None,
+                "local_count": len(local),
+                "remote_count": 0,
+            }
+
+        remote = hi.get("hashes") or []
+        comparison = self.compare_hash_indexes(local, remote)
+        return {
+            "remote_exists": True,
+            "in_sync": comparison.get("fork_type") == "none",
+            "fork_type": comparison.get("fork_type"),
+            "fork_index": comparison.get("fork_index"),
+            "local_count": len(local),
+            "remote_count": len(remote),
+        }
+
     # ═══════════════════════════════════════════════════════════
     # Internal helpers
     # ═══════════════════════════════════════════════════════════

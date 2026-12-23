@@ -6,7 +6,8 @@ import '../../core/crypto/crypto_service.dart';
 import '../../core/models/sync_result.dart';
 import '../../core/utils/format_utils.dart';
 import '../ledger/engine.dart';
-import '../ledger/helpers.dart' show getBlockHash;
+import '../ledger/helpers.dart' show getBlockHash, normalizeTags;
+import '../ledger/hash_index.dart' show buildHashIndex;
 import '../ledger/chain_reconcile.dart';
 import 'activity_id.dart';
 import 'device_cookie.dart';
@@ -20,6 +21,8 @@ import 'transport.dart';
 
 import '../../services/ledger_pull_service.dart';
 import '../../services/ledger_push_service.dart';
+import '../../services/ledger_state_check.dart'
+    show checkLedgerState, ledgerReconcileAction;
 
 /// Unified sync gate + local I/O for staging entries.
 ///
@@ -49,6 +52,11 @@ class SyncService {
   /// Null in phase 2 until the caller supplies them.
   final LedgerPullService? ledgerPull;
   final LedgerPushService? ledgerPush;
+
+  /// Cross-client ledger reconcile toggle (directive point 4): automatic by
+  /// default, user-configurable. When false, the handoff warns instead of
+  /// auto-pulling/pushing a newer chain.
+  bool autoReconcileLedger = true;
 
   int _lastPushAt = 0;
   String? _cachedDeviceUuid;
@@ -126,7 +134,6 @@ class SyncService {
       isActive: !isOneOff,
       endEpoch: isOneOff ? resolvedEpoch + 1000 : null,
       duration: isOneOff ? 1000 : 0,
-      encryptFields: encryptFields,
     );
 
     final row = <String, dynamic>{
@@ -139,7 +146,8 @@ class SyncService {
       'start_epoch': resolvedEpoch,
       'duration': isOneOff ? 1000 : 0,
       'end_epoch': isOneOff ? resolvedEpoch + 1000 : null,
-      'tags': tags ?? [],
+      // _buildActivityData already normalized tags (SR-10).
+      'tags': activityData['tags'],
       'pauses': [],
       'one_off': isOneOff,
     };
@@ -260,20 +268,26 @@ class SyncService {
 
       final activityData = _decodeActivityBlob(resolved['activity'] as String?);
 
-      // Merge fields into activity data
-      for (final key in fields.keys) {
-        activityData[key] = fields[key];
+      // Normalize tags once (SR-10) so both the blob and top-level copies
+      // match Python's capture-time normalization.
+      final normalizedFields = Map<String, dynamic>.from(fields);
+      if (normalizedFields.containsKey('tags')) {
+        normalizedFields['tags'] = normalizeTags(normalizedFields['tags']);
       }
 
-      // Full replacement of the per-field scope (SR-02): non-empty sets it,
-      // empty clears it (matches the UI's "encryptFields = current toggles").
-      _applyEncryptionScope(activityData, encryptFields);
+      // Merge fields into activity data
+      for (final key in normalizedFields.keys) {
+        activityData[key] = normalizedFields[key];
+      }
+
+      // Full replacement of the per-field scope (SR-02): top-level only —
+      // the scope stays out-of-band (SR-11 Option 3), never in the blob.
       _applyEncryptionScope(resolved, encryptFields);
 
       resolved['activity'] = json.encode(activityData);
       // Also update top-level fields for LedgerEngine.commit
-      for (final key in fields.keys) {
-        resolved[key] = fields[key];
+      for (final key in normalizedFields.keys) {
+        resolved[key] = normalizedFields[key];
       }
 
       await stagingStore.putRow(resolved);
@@ -764,21 +778,28 @@ class SyncService {
   /// Refesh the ledger on an ownership handoff (fresh claim), before staging
   /// reconcile. ADR-030: gated on the ledger-pull delegate being wired.
   ///
-  /// Uses the block-count freshness detector so an unchanged remote chain is
-  /// never re-downloaded; when the remote has grown, [LedgerPullService.pullAll]
-  /// imports and seeds the missing blocks. Best-effort: any ledger failure is
-  /// swallowed so a handoff still reconciles staging (fail-safe — local staging
-  /// rows are never deleted on unverified ledger info).
+  /// Uses the cross-client `checkLedgerState` primitive (hash-index compare)
+  /// instead of a block-count freshness check, so same-length divergence is
+  /// detected (the old length-only detector missed it). On `linear_remote`
+  /// (auto-reconcile on) it pulls; on divergence/genesis-mismatch it defers
+  /// (warn-and-defer — never auto-merge). Best-effort: any ledger failure is
+  /// swallowed so a handoff still reconciles staging.
   Future<void> _reconcileLedgerOnHandoff() async {
     final pull = ledgerPull;
-    if (pull == null) return;
+    if (pull == null || pull.transport == null) return;
     try {
-      final localCount = ledgerEngine?.getBlockCount() ?? 0;
-      final freshness =
-          await pull.pullIfRemoteHasMore(localBlockCount: localCount);
-      if (freshness.success && freshness.blocksPulled > 0) {
+      final blocks = ledgerEngine?.chain.readAll() ?? <Map<String, dynamic>>[];
+      final state = await checkLedgerState(
+        pull: pull.transport!.pull,
+        localHashIndex: buildHashIndex(blocks),
+      );
+      final action = ledgerReconcileAction(state, autoReconcile: autoReconcileLedger);
+      if (action == 'pull') {
         await pull.pullAll();
       }
+      // 'warn' (divergence / toggle off) and 'none'/'push' are no-ops here:
+      // warn-and-defer means leave local + remote untouched; a newer local is
+      // pushed at the next explicit sync.
     } catch (_) {
       // Best-effort: a ledger refresh failure never breaks the handoff.
     }
@@ -1034,6 +1055,10 @@ class SyncService {
   }
 
   /// Build the activity data map for new captures.
+  ///
+  /// The scope (SR-02) is NOT written here — it stays out-of-band at the row
+  /// top level (SR-11 Option 3), so the canonical/hash-relevant `activity`
+  /// blob never carries `encrypted_fields`/`has_encrypted_fields`.
   Map<String, dynamic> _buildActivityData({
     required String title,
     required int startEpoch,
@@ -1042,7 +1067,6 @@ class SyncService {
     bool isActive = true,
     int? endEpoch,
     int duration = 0,
-    Set<String> encryptFields = const {},
   }) {
     final data = <String, dynamic>{
       'title': title,
@@ -1052,12 +1076,11 @@ class SyncService {
       'is_active': isActive,
       'is_paused': false,
       'pauses': [],
-      'tags': tags,
+      'tags': normalizeTags(tags),
       'device_uuid': _getDeviceUuid(),
       'end_device_uuid': '',
     };
     if (comment != null) data['comment'] = comment;
-    _applyEncryptionScope(data, encryptFields);
     return data;
   }
 
@@ -1070,6 +1093,10 @@ class SyncService {
   ///
   /// Non-empty [encryptFields] records the sorted scope alongside the
   /// backward-compat `has_encrypted_fields` boolean; empty clears both keys.
+  ///
+  /// SR-11 (Option 3): callers must pass the **top-level row** only — the
+  /// scope is out-of-band and must never be written into the canonical
+  /// `activity` blob (which feeds the cross-client staging hash).
   void _applyEncryptionScope(Map<String, dynamic> map, Set<String> encryptFields) {
     if (encryptFields.isNotEmpty) {
       map['has_encrypted_fields'] = true;

@@ -203,6 +203,14 @@ async function pushRemoteLedgerBlock(transport, crypto, block, idx) {
   await transport.push(`ledger/blocks/${base}.json`, bytes);
 }
 
+/** Seed the remote ledger hash index (plaintext) + SHA-256 sidecar. */
+async function pushRemoteHashIndex(transport, hashes) {
+  const json = JSON.stringify(hashes);
+  const digest = createHash('sha256').update(json).digest('hex');
+  await transport.push('ledger/hash_index.json', new TextEncoder().encode(json));
+  await transport.push('ledger/hash_index.sha256', new TextEncoder().encode(digest));
+}
+
 /**
  * Seed local staging DTOs directly (canonical activity_id keying). Each dto:
  * { activity_id, title, updated_at, committed }. converted to canon row via
@@ -298,6 +306,7 @@ async function run() {
         { hash: 'h2', data: { activity_id: 'A2', title: 't2', startTime_enc: 'plain:2' } },
       ],
     }, 1);
+    await pushRemoteHashIndex(transport, ['s0', 's1']);
     // local self cookie + no remote cookie → reconcile-and-claim
     await storage.set('cookie', { device_specifier: 'spec-w11', creation_time: Date.now() });
     await seedLocalStaging(storage, crypto, []);
@@ -318,6 +327,7 @@ async function run() {
         { hash: 'h1', data: { activity_id: 'B1', title: 't1', startTime_enc: 'plain:1' } },
       ],
     }, 0);
+    await pushRemoteHashIndex(transport, ['s0']);
     // local cookie spec A, remote cookie spec B (mismatch → reconcile)
     await storage.set('cookie', { device_specifier: 'spec-local-A', creation_time: Date.now() });
     await pushRemoteCookie(transport, 'dev-remote', 'spec-remote-B');
@@ -343,6 +353,9 @@ async function run() {
     await storage.set(LOCAL_LEDGER_BLOCKS, localChain2);
     await pushRemoteLedgerBlock(transport, crypto, localChain2[0], 0);
     await pushRemoteLedgerBlock(transport, crypto, localChain2[1], 1);
+    // The local chain's blocks carry no seal hashes (getBlockHash → ''), so
+    // the remote hash index is ['', ''] to match → 'none' (no re-pull).
+    await pushRemoteHashIndex(transport, ['', '']);
     await storage.set('cookie', { device_specifier: 'spec-w13', creation_time: Date.now() });
     await pushRemoteCookie(transport, 'dev-remote', 'spec-remote-C');
     await seedLocalStaging(storage, crypto, []);
