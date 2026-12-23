@@ -16,7 +16,7 @@ import { TestHelpers } from './test_helpers.mjs';
 
 // Import from modules that will exist after Phase 3:
 import { RemoteSync, BLOB_KEY_MISMATCH } from '../src/sync/remote_sync.js';
-import { buildStagingHashIndex, compareStagingHashIndexes, computeHashForIndex } from '../src/sync/staging_hash_index.js';
+import { buildStagingHashIndex, compareStagingHashIndexes } from '../src/sync/staging_hash_index.js';
 import { REMOTE_STAGING_BLOB, REMOTE_STAGING_HASH_INDEX } from '../src/sync/keys.js';
 
 // mergeRows will be exported from row_sync.js after Phase 3.
@@ -88,7 +88,6 @@ class MockCrypto {
     return createHash('sha256').update(data, 'utf-8').digest('hex');
   }
 
-  // For computeHashForIndex — the function expects a sha256Fn that takes a string
   sha256(data) {
     return createHash('sha256').update(data, 'utf-8').digest('hex');
   }
@@ -202,27 +201,23 @@ async function runTests() {
     ];
     await remote.pushBlob(entries, deviceA, mk);
 
-    // Build hash index from entries and push to remote
+    // Build hash index from entries and push the encrypted index (as
+    // pushBlobOnly does). The encrypted-index SHA (Tier 1) is retired in P4.
     const hashIndex = buildStagingHashIndex(entries);
     const indexJson = JSON.stringify(hashIndex);
-    const sha256Hash = computeHashForIndex(indexJson, crypto.sha256);
-    // Push encrypted hash index to simulate what pushBlob does (via SyncService)
     const obfuscatedB64 = crypto.obfuscateBlob(indexJson, mk);
     const indexBytes = base64ToBytes(obfuscatedB64);
     transport._store.set(REMOTE_STAGING_HASH_INDEX, indexBytes);
 
-    // Now simulate Tier 1 fast path: pull sha256 from remote, compare local
+    // Pull + decrypt the index and compare element-by-element (the O(1)
+    // add/remove signal that survives P4).
     const remoteIndexRaw = transport._store.get(REMOTE_STAGING_HASH_INDEX);
     t.assert(remoteIndexRaw !== undefined, 'H3a: hash index exists on remote');
 
-    // Decrypt the index
     const b64 = bytesToBase64(remoteIndexRaw);
     const plaintext = crypto.deobfuscateBlob(b64, mk);
     const remoteIndex = JSON.parse(plaintext);
-    const remoteSha = computeHashForIndex(JSON.stringify(remoteIndex), crypto.sha256);
-    const localSha = computeHashForIndex(JSON.stringify(hashIndex), crypto.sha256);
 
-    t.assertEq(remoteSha, localSha, 'H3b: SHA-256 matches → identical hash indexes');
     t.assert(compareStagingHashIndexes(hashIndex, remoteIndex).identical,
       'H3c: compareStagingHashIndexes confirms identical → skip full blob pull');
   }

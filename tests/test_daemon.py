@@ -476,7 +476,6 @@ class TestEventLoop(unittest.TestCase):
             patch("phpoc_cli.daemon_sync.SyncWorker") as mock_sw_cls,
             patch("signal.signal"),
             patch("time.sleep", side_effect=StopIteration),  # Break loop after 1 iter
-            patch.object(self.daemon, "_time_since_last_refresh", return_value=0),
             patch.object(self.daemon, "_publish_status"),
         ):
             try:
@@ -497,7 +496,6 @@ class TestEventLoop(unittest.TestCase):
             patch("phpoc_cli.daemon_sync.SyncWorker"),
             patch("signal.signal"),
             patch("time.sleep", side_effect=[None, StopIteration]),
-            patch.object(self.daemon, "_time_since_last_refresh", return_value=0),
             patch.object(self.daemon, "_publish_status"),
         ):
             mock_dq = MagicMock()
@@ -518,7 +516,6 @@ class TestEventLoop(unittest.TestCase):
             patch("phpoc_cli.daemon_sync.SyncWorker") as mock_sw_cls,
             patch("signal.signal"),
             patch("time.sleep", side_effect=[None, StopIteration]),
-            patch.object(self.daemon, "_time_since_last_refresh", return_value=0),
             patch.object(self.daemon, "_publish_status") as mock_publish,
         ):
             mock_dq = MagicMock()
@@ -534,32 +531,6 @@ class TestEventLoop(unittest.TestCase):
         mock_worker.sync.assert_called_once()
         mock_publish.assert_called_once()
 
-    def test_loop_fires_periodic_refresh(self):
-        """After 60s since last refresh → SyncWorker.pull_check() called."""
-        with (
-            patch.object(self.daemon, "_create_file_watcher",
-                         return_value=MagicMock(has_changes=MagicMock(
-                             side_effect=[False, StopIteration]))),
-            patch("phpoc_cli.daemon.DebounceQueue") as mock_dq_cls,
-            patch("phpoc_cli.daemon_sync.SyncWorker") as mock_sw_cls,
-            patch("signal.signal"),
-            patch("time.sleep", side_effect=[None, StopIteration]),
-            patch.object(self.daemon, "_time_since_last_refresh", return_value=61),
-            patch.object(self.daemon, "_publish_status") as mock_publish,
-        ):
-            mock_dq = MagicMock()
-            mock_dq.is_ready.return_value = False
-            mock_dq_cls.return_value = mock_dq
-            mock_worker = MagicMock()
-            mock_worker.pull_check.return_value = MagicMock(success=True)
-            mock_sw_cls.return_value = mock_worker
-            try:
-                self.daemon._run_event_loop()
-            except StopIteration:
-                pass
-        mock_worker.pull_check.assert_called_once()
-        mock_publish.assert_called_once()
-
     def test_loop_sleeps_100ms_per_iteration(self):
         """Loop sleeps 0.1s each iteration for 100ms poll interval."""
         with (
@@ -570,7 +541,6 @@ class TestEventLoop(unittest.TestCase):
             patch("phpoc_cli.daemon_sync.SyncWorker"),
             patch("signal.signal"),
             patch("time.sleep") as mock_sleep,
-            patch.object(self.daemon, "_time_since_last_refresh", return_value=0),
             patch.object(self.daemon, "_publish_status"),
         ):
             try:
@@ -588,7 +558,6 @@ class TestEventLoop(unittest.TestCase):
             patch("phpoc_cli.daemon_sync.SyncWorker"),
             patch("signal.signal") as mock_signal,
             patch("time.sleep", side_effect=StopIteration),
-            patch.object(self.daemon, "_time_since_last_refresh", return_value=0),
             patch.object(self.daemon, "_publish_status"),
         ):
             try:
@@ -608,7 +577,6 @@ class TestEventLoop(unittest.TestCase):
             patch("phpoc_cli.daemon_sync.SyncWorker"),
             patch("signal.signal"),
             patch("time.sleep", return_value=None),
-            patch.object(self.daemon, "_time_since_last_refresh", return_value=0),
             patch.object(self.daemon, "_publish_status"),
             patch.object(self.daemon, "_cleanup") as mock_cleanup,
             patch.object(self.daemon, "_shutdown") as mock_shutdown,

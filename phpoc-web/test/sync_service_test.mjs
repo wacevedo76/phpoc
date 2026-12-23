@@ -26,8 +26,8 @@ import { TestHelpers } from './test_helpers.mjs';
 import { jsonSort, computeEntryHash, computeContentHash } from '../src/ledger/utils.js';
 import { selectSealFields } from '../src/ledger/seal_fields.js';
 import { buildHashIndex } from '../src/sync/hash_index.js';
-import { buildStagingHashIndex, compareStagingHashIndexes, computeHashForIndex } from '../src/sync/staging_hash_index.js';
-import { REMOTE_STAGING_BLOB, REMOTE_STAGING_HASH_INDEX, REMOTE_STAGING_HASH_INDEX_SHA256 } from '../src/sync/keys.js';
+import { buildStagingHashIndex, compareStagingHashIndexes } from '../src/sync/staging_hash_index.js';
+import { REMOTE_STAGING_BLOB, REMOTE_STAGING_HASH_INDEX } from '../src/sync/keys.js';
 import { mergeEntries } from '../src/sync/merge_engine.js';
 
 // mergeRows will be exported from row_sync.js after Phase 3.
@@ -4292,115 +4292,8 @@ async function run() {
 
   console.log('\n── Group B: Hash Index Fast Path ──');
 
-  // B1: checkAndSync pulls staging/hash_index.json SHA-256 before full blob
-  {
-    const mk = 'b1-hi----b1-hi----b1-hi----b1-hi----b1-hi';
-    const { sync, transport, crypto } = createSyncService({
-      withTransport: true,
-      withMasterKey: true,
-      masterKey: mk,
-    });
-
-    // Setup: local cookie valid, remote cookie matches (fast path)
-    await createLocalCookie(sync, transport, crypto, mk);
-
-    // Queue: staging/hash_index.sha256 first, then staging/blob
-    const idx = [{ id: 'b1-act', status: 'active' }];
-    const idxJson = JSON.stringify(idx);
-    const idxB64 = crypto.obfuscateBlob(idxJson, mk);
-    const idxBytes = new Uint8Array(Buffer.from(idxB64, 'base64'));
-    transport.queueResponse(REMOTE_STAGING_HASH_INDEX_SHA256, new TextEncoder().encode(crypto.sha256(new TextDecoder().decode(idxBytes))));
-    transport.queueResponse(REMOTE_STAGING_HASH_INDEX, idxBytes);
-
-    const result = await sync.checkAndSync();
-    // Should have pulled the hash index SHA-256 (Tier 1 check)
-    t.assert(transport._pullCalls.some(p => p === REMOTE_STAGING_HASH_INDEX_SHA256),
-      'B1: checkAndSync pulls staging hash index SHA-256 for Tier 1 fast path');
-  }
-
-  // B2: When remote SHA-256 matches local → returns READY without pulling full blob
-  {
-    const mk = 'b2-hi----b2-hi----b2-hi----b2-hi----b2-hi';
-    const { sync, storage, transport, crypto } = createSyncService({
-      withTransport: true,
-      withMasterKey: true,
-      masterKey: mk,
-    });
-
-    // Setup local entries and hash index
-    await sync.capture({ title: 'B2 Entry', startEpoch: 1000 });
-    const entries = await sync.readEntries();
-    const hashIndex = buildStagingHashIndex(entries);
-    const indexJson = JSON.stringify(hashIndex);
-    const sha = crypto.sha256(indexJson);
-    await sync._local.writeHashIndex(hashIndex);
-
-    // Setup cookies for fast path
-    await createLocalCookie(sync, transport, crypto, mk);
-
-    // Queue: SHA-256 matches (both empty hash indexes would match)
-    transport.queueResponse(REMOTE_STAGING_HASH_INDEX_SHA256, new TextEncoder().encode(sha));
-
-    const result = await sync.checkAndSync();
-    t.assertEq(result, SyncResult.READY, 'B2: returns READY when SHA-256 matches (no full blob pull)');
-  }
-
-  // B3: When remote SHA-256 differs → pulls full blob for reconciliation
-  {
-    const mk = 'b3-diff--b3-diff--b3-diff--b3-diff--b3-diff';
-    const { sync, storage, transport, crypto } = createSyncService({
-      withTransport: true,
-      withMasterKey: true,
-      masterKey: mk,
-    });
-
-    // Setup local entries and hash index (will differ from remote)
-    await sync.capture({ title: 'B3 Local', startEpoch: 1000 });
-    const entries = await sync.readEntries();
-    const hashIndex = buildStagingHashIndex(entries);
-    await sync._local.writeHashIndex(hashIndex);
-
-    // Setup cookies for fast path
-    await createLocalCookie(sync, transport, crypto, mk);
-
-    // Queue different SHA-256 and a blob with different entries
-    const differentSha = crypto.sha256('different-index-content');
-    transport.queueResponse(REMOTE_STAGING_HASH_INDEX_SHA256, new TextEncoder().encode(differentSha));
-
-    // Queue remote cookie for auth fallback
-    transport.queueResponse(COOKIE_PATH, null);
-
-    const result = await sync.checkAndSync();
-    // When SHA-256 differs and we fall through to auth gate, may get READY/OFFLINE
-    // The key assertion: the system detected the difference and didn't use fast path
-    t.assert(transport._pullCalls.some(p => p === REMOTE_STAGING_HASH_INDEX_SHA256),
-      'B3: hash index SHA-256 was pulled (Tier 1)');
-  }
-
-  // B4: When no remote hash index exists (legacy) → pulls full blob directly
-  {
-    const mk = 'b4-legacyb4-legacyb4-legacyb4-legacyb4-legacy';
-    const { sync, storage, transport, crypto } = createSyncService({
-      withTransport: true,
-      withMasterKey: true,
-      masterKey: mk,
-    });
-
-    await sync.capture({ title: 'B4 Entry', startEpoch: 1000 });
-    await createLocalCookie(sync, transport, crypto, mk);
-
-    // Queue: hash index SHA-256 returns null (legacy — no hash index on remote)
-    transport.queueResponse(REMOTE_STAGING_HASH_INDEX_SHA256, null);
-    // Queue: remote cookie for auth gate fallback
-    transport.queueResponse(COOKIE_PATH, null);
-
-    const result = await sync.checkAndSync();
-    // Should fall through to full blob path
-    t.assert(result === SyncResult.READY || result === SyncResult.OFFLINE || result === SyncResult.REAUTH_NEEDED,
-      'B4: legacy (no hash index) falls through to auth gate without crashing');
-  }
-
-  // B5: After successful push, staging hash index is pushed to remote
+  // B5: After successful push, the staging hash index is pushed to remote.
+  // P4 retires the encrypted-index SHA (Tier 1) — only the O(1) index survives.
   {
     const mk = 'b5-push--b5-push--b5-push--b5-push--b5-push';
     const { sync, transport, crypto } = createSyncService({
@@ -4412,11 +4305,8 @@ async function run() {
     await sync.capture({ title: 'B5 Entry', startEpoch: 1000 });
     await sync.pushToRemote(mk);
 
-    // After push, both hash index and SHA-256 should be on remote
     t.assert(transport._store.has(REMOTE_STAGING_HASH_INDEX),
       'B5a: staging hash index pushed to remote after blob push');
-    t.assert(transport._store.has(REMOTE_STAGING_HASH_INDEX_SHA256),
-      'B5b: staging hash index SHA-256 pushed to remote after blob push');
   }
 
   // B6: Hash index push failure does not block READY result
@@ -4434,7 +4324,7 @@ async function run() {
     // Make the hash index push fail by corrupting the transport for that path
     const origPush = transport.push.bind(transport);
     transport.push = async (path, data) => {
-      if (path === REMOTE_STAGING_HASH_INDEX || path === REMOTE_STAGING_HASH_INDEX_SHA256) {
+      if (path === REMOTE_STAGING_HASH_INDEX) {
         throw new Error('Simulated push failure');
       }
       return origPush(path, data);

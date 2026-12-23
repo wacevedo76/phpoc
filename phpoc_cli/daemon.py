@@ -148,7 +148,6 @@ class PhDaemon:
         self._log_file = self._data_dir / DAEMON_LOG_FILE
         self._running = False
         self._sync_worker = None
-        self._last_refresh = time.monotonic()
 
     # ------------------------------------------------------------------
     # Public lifecycle
@@ -301,12 +300,6 @@ class PhDaemon:
                 result = self._sync_worker.sync()
                 self._publish_status(result)
 
-            # Periodic cookie-based refresh every 60 seconds
-            if self._time_since_last_refresh() > 60:
-                result = self._sync_worker.pull_check()
-                self._publish_status(result)
-                self._last_refresh = time.monotonic()
-
             time.sleep(0.1)  # 100 ms poll interval
 
         self._cleanup()
@@ -318,10 +311,6 @@ class PhDaemon:
     def _cleanup(self):
         """Clean up resources before the daemon exits."""
         pass  # Reserved for future resource cleanup
-
-    def _time_since_last_refresh(self) -> float:
-        """Return seconds since the last periodic cookie refresh."""
-        return time.monotonic() - self._last_refresh
 
     # ------------------------------------------------------------------
     # Internal: status publishing

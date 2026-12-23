@@ -4,7 +4,6 @@
  * Provides:
  *   buildStagingHashIndex(entries) → {id, status}[] — builds index from staging DTOs
  *   compareStagingHashIndexes(local, remote) → diff result — detects changes
- *   computeHashForIndex(indexJson) → string — SHA-256 of index for Tier 1 fast path
  *
  * The staging hash index is an ordered list of {id, status} pairs, one per
  * staging entry. Status is derived from is_active / is_paused flags:
@@ -147,20 +146,4 @@ export function compareStagingHashIndexes(local, remote) {
   const identical = newRemote.length === 0 && removedLocal.length === 0 && statusChanged.length === 0;
 
   return { identical, newRemote, removedLocal, statusChanged };
-}
-
-/**
- * Compute SHA-256 hash of a staging hash index JSON string.
- *
- * Used for Tier 1 fast-path comparison — push this alongside the
- * encrypted hash_index.json so subsequent syncs can compare sha256
- * instrad of pulling the full index.
- *
- * @param {string|object} index - JSON string or object to hash.
- * @param {(data: string) => string} sha256Fn - SHA-256 function (hex output).
- * @returns {string} 64-char hex SHA-256 digest.
- */
-export function computeHashForIndex(index, sha256Fn) {
-  const json = typeof index === 'string' ? index : JSON.stringify(index);
-  return sha256Fn(json);
 }

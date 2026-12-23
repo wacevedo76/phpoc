@@ -33,7 +33,6 @@ Auth gate flow::
     4. Create new cookie (local + remote) → READY
 """
 
-import hashlib
 import json
 import time
 import logging
@@ -441,59 +440,6 @@ class StagingService:
             return False
 
     # ------------------------------------------------------------------
-    # Push hash helpers (F3: skip blob push when staging unchanged)
-    # ------------------------------------------------------------------
-
-    @property
-    def _push_hash_path(self) -> Path:
-        """Path to the last-push hash file."""
-        return self._data_dir / ".last_push_hash"
-
-    def _compute_staging_hash(self) -> Optional[str]:
-        """Compute SHA-256 over canonical JSON of all raw staging entries.
-
-        Returns the hex digest, or None if computing the hash fails
-        (fail-open — the caller treats None as "hash unknown, push").
-
-        Entries are sorted by ``start_epoch`` before hashing so that
-        reordering by the merge engine does not produce spurious changes.
-        """
-        try:
-            raw = self._local._store.read_entries()
-            sorted_raw = sorted(raw, key=lambda e: e.get("start_epoch", 0))
-            return hashlib.sha256(
-                json.dumps(sorted_raw, sort_keys=True).encode()
-            ).hexdigest()
-        except Exception:
-            return None
-
-    def _get_last_push_hash(self) -> Optional[str]:
-        """Read the last-pushed hash. Returns None if missing/corrupt."""
-        if not self._push_hash_path.exists():
-            return None
-        try:
-            return json.loads(self._push_hash_path.read_text())
-        except (json.JSONDecodeError, Exception):
-            return None
-
-    def _save_last_push_hash(self, hash_hex: str):
-        """Persist the last-pushed hash. Failures logged, never raised."""
-        try:
-            self._push_hash_path.write_text(json.dumps(hash_hex))
-        except Exception:
-            logger.debug("Could not write .last_push_hash", exc_info=True)
-
-    def _update_push_hash(self):
-        """Compute current staging hash and persist it.
-
-        No-op if hash computation fails (fail-open — the caller already
-        pushed; a missing hash just means the next call will push again).
-        """
-        current_hash = self._compute_staging_hash()
-        if current_hash is not None:
-            self._save_last_push_hash(current_hash)
-
-    # ------------------------------------------------------------------
     # Cookie helpers
     # ------------------------------------------------------------------
 
@@ -585,7 +531,7 @@ class StagingService:
         only when that hint holds AND the local has pending changes to push (a
         pure push — no remote-change detection needed). When the local is
         unchanged, the pull is still performed so a concurrent remote change is
-        detected and merged (F3).
+        detected and merged.
 
         Called when local and remote cookie specifiers match (same device
         session). Even when specifiers match, another client (e.g. web)
@@ -607,21 +553,25 @@ class StagingService:
             self._touch_local_cookie()
             return
 
-        # F3: Snapshot local hash BEFORE merge so local modifications
-        # (e.g. via modify()) are detected even if the remote-wins
-        # merge would revert them.
-        pre_merge_hash = self._compute_staging_hash()
-        last_hash = self._get_last_push_hash()
-        # Push if hashes are missing or differ (fail-open: None → push)
+        # P4: compute the canonical, key-independent staging hash and compare
+        # it to the cookie's last_seen_hash (the single change-detection
+        # baseline). Fail-open: a missing last_seen (first run) or a
+        # hash-computation failure both mean "changed → push".
+        device_id = self._resolve_device_id(mk)
+        try:
+            pre_merge_hash = self._compute_canonical_staging_hash(device_id)
+        except Exception:
+            pre_merge_hash = None
+        last_seen = self._read_last_seen_hash()
         local_changed = (
             pre_merge_hash is None
-            or last_hash is None
-            or pre_merge_hash != last_hash
+            or last_seen is None
+            or pre_merge_hash != last_seen
         )
 
         # P3: skip the pull only when the remote is confidently unchanged AND
         # we have local changes to push. When local is unchanged, the pull is
-        # still needed to detect a concurrent remote change (merge, F3).
+        # still needed to detect a concurrent remote change (merge).
         if remote_unchanged and local_changed:
             remote_blob = None
         else:
@@ -645,15 +595,18 @@ class StagingService:
             except Exception:
                 pass  # Merge failure — push local as-is
 
-        # F3: Decide whether to push
+        # Decide whether to push (canonical hash vs last_seen_hash).
         should_push = local_changed
         if not should_push:
             # Local unchanged before merge. Check if merge introduced changes.
-            post_merge_hash = self._compute_staging_hash()
+            try:
+                post_merge_hash = self._compute_canonical_staging_hash(device_id)
+            except Exception:
+                post_merge_hash = None
             should_push = (
                 post_merge_hash is None  # fail-open
-                or last_hash is None
-                or post_merge_hash != last_hash
+                or last_seen is None
+                or post_merge_hash != last_seen
             )
 
         if should_push:
@@ -1319,9 +1272,6 @@ class StagingService:
             self._last_push_at = int(time.time() * 1000)
             return
 
-        # F3: Save last-push hash so future fast-path calls can skip.
-        self._update_push_hash()
-
         # Step 5: push the remote cookie SECOND (soft failure).
         try:
             self._remote.push_cookie(
@@ -1388,8 +1338,6 @@ class StagingService:
             )
             self._remote.push([], device_id, master_key=master_key)
         self._last_push_at = int(time.time() * 1000)
-        # F3: Save last-push hash so future fast-path calls can skip
-        self._update_push_hash()
 
     def is_remote_available(self) -> bool:
         """Check if remote transport is configured and reachable."""

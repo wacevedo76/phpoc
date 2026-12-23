@@ -1239,11 +1239,13 @@ export class SyncService {
   // ------------------------------------------------------------------
 
   /**
-   * Push staging hash index + sha256 to remote.
+   * Push the staging hash index to remote.
    *
-   * Builds the hash index from current entries, pushes both the encrypted
-   * hash_index.json and its sha256 to remote for Tier 1/Tier 2 fast path.
-   * Best-effort — failures are logged but never thrown.
+   * Builds the hash index from current entries and pushes the encrypted
+   * hash_index.json (the O(1) add/remove signal). The encrypted-index SHA
+   * (Tier-1 change detection) is retired — P4 supersedes it with the
+   * canonical cookie staging_hash. Best-effort — failures are logged but
+   * never thrown.
    *
    * @param {Array} entries - Current staging entry DTOs.
    * @returns {Promise<void>}
@@ -1265,12 +1267,7 @@ export class SyncService {
       const indexBytes = base64ToBytes(obfuscatedB64);
       await this._transport.push(REMOTE_STAGING_HASH_INDEX, indexBytes);
 
-      // Push SHA-256 of the ENCRYPTED blob for Tier 1 comparison
-      // The worker computes over the encrypted blob — it never sees the plaintext
-      const sha256 = this._crypto.sha256(new TextDecoder().decode(indexBytes));
-      await this._transport.push(REMOTE_STAGING_HASH_INDEX_SHA256, new TextEncoder().encode(sha256));
-
-      // Cache locally for next Tier 1 comparison
+      // Cache locally for next comparison
       await this._local.writeHashIndex(hashIndex);
     } catch (err) {
       console.warn('pushStagingHashIndex: failed:', err.message);
