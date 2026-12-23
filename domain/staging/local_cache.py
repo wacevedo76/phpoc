@@ -459,7 +459,7 @@ class LocalStagingCache:
         comment = entry_dto.get("comment")
         if comment is not None:
             fields["comment"] = comment
-        return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
+        return hashlib.sha256(json.dumps(fields, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
     # ------------------------------------------------------------------
     # Reading / Writing (full list)

@@ -61,12 +61,14 @@ def select_seal_fields(block: dict) -> dict:
 def compute_seal(crypto, block: dict) -> str:
     """Compute a block's HMAC-SHA256 seal over its ADR-029a per-type fields.
 
-    Centralizes `json.dumps(select_seal_fields(block), sort_keys=True)` + seal
-    so every re-seal/verify site routes through the same per-type table.
-    ``original_hash`` is sealed when present (in every row); the hash key and
-    all non-whitelisted fields are excluded automatically.
+    Centralizes `json.dumps(select_seal_fields(block), sort_keys=True,
+    ensure_ascii=False)` + seal so every re-seal/verify site routes through
+    the same per-type table. ``original_hash`` is sealed when present (in
+    every row); the hash key and all non-whitelisted fields are excluded
+    automatically.
     """
-    return crypto.seal(json.dumps(select_seal_fields(block), sort_keys=True))
+    return crypto.seal(json.dumps(select_seal_fields(block), sort_keys=True,
+                                   ensure_ascii=False))
 
 
 def _decrypt_or_plain(decrypt_fn, data: dict):
@@ -118,7 +120,7 @@ def _verify_entry_hash_flex(data: dict, stored_hash: str) -> bool:
         return True
     # Legacy: nosort+indent2
     expected_nosort_indent2 = hashlib.sha256(
-        json.dumps(data, indent=2).encode()
+        json.dumps(data, indent=2, ensure_ascii=False).encode()
     ).hexdigest()
     return expected_nosort_indent2 == stored_hash
 
@@ -213,11 +215,11 @@ class LedgerChain:
 
     def compute_seal(self, data: dict) -> str:
         """Compute an HMAC-SHA256 seal over a dict by serializing with sort_keys=True."""
-        return self.crypto.seal(json.dumps(data, sort_keys=True))
+        return self.crypto.seal(json.dumps(data, sort_keys=True, ensure_ascii=False))
 
     def verify_seal(self, data: dict, seal_hex: str) -> bool:
         """Verify an HMAC-SHA256 seal over a dict."""
-        return self.crypto.verify_seal(json.dumps(data, sort_keys=True), seal_hex)
+        return self.crypto.verify_seal(json.dumps(data, sort_keys=True, ensure_ascii=False), seal_hex)
 
     def compute_identity_mac(self, data_str: str, identity_secret: Optional[bytes]) -> Optional[str]:
         """Compute an identity MAC, or None if no secret is configured."""
@@ -493,7 +495,7 @@ class LedgerChain:
         # non-whitelisted field in the block is excluded from recompute.
         check_data = select_seal_fields(block)
         if not crypto.verify_seal(
-            json.dumps(check_data, sort_keys=True), block[hash_key]
+            json.dumps(check_data, sort_keys=True, ensure_ascii=False), block[hash_key]
         ):
             return False
 
@@ -595,7 +597,7 @@ class LedgerChain:
                 # Recompute over the ADR-029a canonical per-type whitelist (closed-set).
                 check_data = select_seal_fields(block)
                 recomputed = version_crypto.seal(
-                    json.dumps(check_data, sort_keys=True)
+                    json.dumps(check_data, sort_keys=True, ensure_ascii=False)
                 )
                 if recomputed != stored:
                     return recomputed
@@ -669,7 +671,7 @@ class LedgerChain:
             "duration": int(_resolve("duration", "duration_enc", default="0")),
         }
         return (
-            hashlib.sha256(json.dumps(legacy, sort_keys=True).encode()).hexdigest()
+            hashlib.sha256(json.dumps(legacy, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
             == stored
         )
 
@@ -727,14 +729,14 @@ class LedgerChain:
                 content_legacy[key] = value
 
         computed = hashlib.sha256(
-            json.dumps(content_canonical, sort_keys=True).encode()
+            json.dumps(content_canonical, sort_keys=True, ensure_ascii=False).encode()
         ).hexdigest()
         if computed == data["content_hash"]:
             return True
 
         # Try legacy Python format (strips _enc suffix on decrypted fields)
         computed_legacy = hashlib.sha256(
-            json.dumps(content_legacy, sort_keys=True).encode()
+            json.dumps(content_legacy, sort_keys=True, ensure_ascii=False).encode()
         ).hexdigest()
         if computed_legacy == data["content_hash"]:
             return True

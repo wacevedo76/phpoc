@@ -105,7 +105,8 @@ class StagingHashIndex:
             64-character lowercase hex string (SHA-256).
         """
         sorted_index = sorted(index, key=lambda r: r.get("activity_id", ""))
-        json_str = json.dumps(sorted_index, separators=(",", ":"), sort_keys=True)
+        json_str = json.dumps(sorted_index, separators=(",", ":"), sort_keys=True,
+                             ensure_ascii=False)
         return hashlib.sha256(json_str.encode("utf-8")).hexdigest()
 
     # ------------------------------------------------------------------

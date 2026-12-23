@@ -213,7 +213,7 @@ class LedgerMerge:
 
                 # Compute block seal — ADR-029a per-type whitelist (day row)
                 seal_data = select_seal_fields(day_content)
-                day_json = json.dumps(seal_data, sort_keys=True)
+                day_json = json.dumps(seal_data, sort_keys=True, ensure_ascii=False)
 
                 if inspect.iscoroutinefunction(crypto.seal):
                     day_content["day_hash"] = await crypto.seal(day_json)
@@ -347,7 +347,7 @@ class LedgerMerge:
 
         # 1. Block seal
         if not crypto.verify_seal(
-            json.dumps(check_data, sort_keys=True),
+            json.dumps(check_data, sort_keys=True, ensure_ascii=False),
             block[hash_key],
         ):
             return False

@@ -2341,8 +2341,9 @@ SEAL_FIELDS = { type, day_index, date, prev_hash, entries, original_hash }
 ```
 
 All four implementations (Python, Web, Flutter, migration tool) seal over **exactly these
-six fields**, in that canonical role, using `json.dumps(seal_data, sort_keys=True)`
-(Python) / byte-equivalent `jsonSort` (Dart) with space-separated separators. Fields
+six fields**, in that canonical role, using `json.dumps(seal_data, sort_keys=True,
+ensure_ascii=False)` (Python) / byte-equivalent `jsonSort` (Dart) with space-separated
+separators and raw UTF-8 (non-ASCII never `\uXXXX`-escaped). Fields
 outside the whitelist — `format_version`, `key_version`, `identity`, `identity_seal`,
 `signature`, and any future metadata — are **never** part of the block seal.
 

@@ -74,7 +74,7 @@ def _write_wal_pending(data_dir: Path, staging_entries: list, device_id: str) ->
 
         # Compute a hash of the staging content at this moment
         staging_hash = hashlib.sha256(
-            json.dumps(staging_entries, sort_keys=True).encode()
+            json.dumps(staging_entries, sort_keys=True, ensure_ascii=False).encode()
         ).hexdigest()
 
         wal_path.write_text(json.dumps({
@@ -181,7 +181,7 @@ def _replay_wal(data_dir: Path, staging_service) -> bool:
         return False
 
     current_hash = hashlib.sha256(
-        json.dumps(current_entries, sort_keys=True).encode()
+        json.dumps(current_entries, sort_keys=True, ensure_ascii=False).encode()
     ).hexdigest()
 
     # If the hash matches, staging hasn't changed since WAL was written.

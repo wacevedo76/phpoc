@@ -395,7 +395,7 @@ class PassphraseAuthenticator(AbstractAuthenticator):
             hash_key = "block_hash" if "block_hash" in genesis else "day_hash"
             check_data = select_seal_fields(genesis)
             return crypto.verify_seal(
-                json.dumps(check_data, sort_keys=True),
+                json.dumps(check_data, sort_keys=True, ensure_ascii=False),
                 genesis[hash_key]
             )
         except Exception:

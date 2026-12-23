@@ -84,9 +84,11 @@ convention adds exactly one field — `original_hash` (the provenance hash the m
 writes on every block before re-sealing). Flutter's whitelist excludes it. No other field
 differs across the 129 blocks (each block type has a single uniform field-set variant).
 
-> **Note on serialization:** Dart `jsonSort` and Python `json.dumps(sort_keys=True)` both
-> produce space-separated (`": "`, `", "`) JSON, so they are byte-identical for content
-> hashes. Serialization is **not** the divergence here — the field-set is.
+> **Note on serialization:** Dart `jsonSort` and Python `json.dumps(sort_keys=True,
+> ensure_ascii=False)` both produce space-separated (`": "`, `", "`) JSON with raw UTF-8
+> (non-ASCII never `\uXXXX`-escaped), so they are byte-identical for content hashes.
+> (Python's `ensure_ascii=True` default diverges for non-ASCII text — see PHPSPEC §5.4.)
+> Serialization is **not** the divergence here — the field-set is.
 
 ### 3.4 Web's separate bug
 Web does **not** exclude `format_version`/`key_version` (unlike Python). Web-created blocks

@@ -101,7 +101,7 @@ class MigrateFormatCommand:
             else:
                 content[key] = value
         return hashlib.sha256(
-            json.dumps(content, sort_keys=True).encode()
+            json.dumps(content, sort_keys=True, ensure_ascii=False).encode()
         ).hexdigest()
 
     def _seal_block(self, block: dict, crypto: CryptoManager) -> str:

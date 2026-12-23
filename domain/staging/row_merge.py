@@ -20,12 +20,14 @@ def _canonical_json(obj: Any) -> str:
     """Serialize ``obj`` to the canonical compact JSON used for ``activity``.
 
     JS ``JSON.stringify`` and Dart ``json.encode`` are compact by default
-    (``","`` / ``":"``); only Python's ``json.dumps`` defaults to spaced
-    separators. Compact is therefore the canonical cross-client form — the
-    serialized string feeds blob bytes and SHA-256, so any separator
-    divergence would break hash-index parity (CCS-4 A1–A5).
+    (``","`` / ``":"``) and emit non-ASCII as raw UTF-8 (never hex-escaped);
+    only Python's ``json.dumps`` defaults to spaced separators and
+    `ensure_ascii=True` escaping. Compact + `ensure_ascii=False` is therefore
+    the canonical cross-client form — the serialized string feeds blob bytes
+    and SHA-256, so any separator or non-ASCII divergence would break
+    hash-index parity (CCS-4 A1–A5).
     """
-    return json.dumps(obj, separators=(",", ":"))
+    return json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
 
 
 def _derive_status_from_dto(dto: Dict[str, Any]) -> str:
@@ -189,5 +191,5 @@ def compute_staging_hash(rows: List[Dict[str, Any]]) -> str:
     """
     rows = [r for r in rows if not r.get("committed")]
     rows = sorted(rows, key=lambda r: r["activity_id"])
-    payload = json.dumps(rows, sort_keys=True, separators=(",", ":"))
+    payload = json.dumps(rows, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()

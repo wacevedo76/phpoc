@@ -500,7 +500,7 @@ class CLIView(ViewInterface):
         if any([changes_made["end_epoch"], pause_modified,
                 comment_input or (current_comment and comment_input == ""),
                 tags_modified, add_media]):
-            entry["hash"] = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+            entry["hash"] = hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
         if changes_made["end_epoch"] or pause_modified:
             try:

@@ -213,7 +213,7 @@ class LedgerEngine:
 
             # Compute entry hash (2-space indent — matches web app utils.js computeEntryHash)
             entry_hash = hashlib.sha256(
-                json.dumps(data, sort_keys=True, indent=2).encode()
+                json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False).encode()
             ).hexdigest()
 
             date_str = time.strftime(
@@ -474,5 +474,5 @@ class LedgerEngine:
             else:
                 content[key] = value
         return hashlib.sha256(
-            json.dumps(content, sort_keys=True).encode()
+            json.dumps(content, sort_keys=True, ensure_ascii=False).encode()
         ).hexdigest()

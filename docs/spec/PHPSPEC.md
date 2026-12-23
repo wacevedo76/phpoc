@@ -831,7 +831,7 @@ An individual activity record stored inside a Day block's `entries` array. Each 
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `hash` | string (hex) | ✅ | `SHA-256(json.dumps(data, sort_keys=True))` — see §5.4 |
+| `hash` | string (hex) | ✅ | `SHA-256(json.dumps(data, sort_keys=True, ensure_ascii=False))` — see §5.4 |
 | `data` | object | ✅ | The entry payload (see below) |
 
 #### Data Fields
@@ -973,7 +973,7 @@ Only fields present on the block are selected (missing keys are not rendered):
 
 ```python
 rendered = {k: v for k, v in block.items() if k in SEAL_FIELDS[block["type"]]}
-data_str = json.dumps(rendered, sort_keys=True)   # or byte-equal jsonSort (Dart)
+data_str = json.dumps(rendered, sort_keys=True, ensure_ascii=False)   # raw UTF-8; byte-equal jsonSort (Dart)
 ```
 
 The seal is the HMAC-SHA256 of `data_str` using the **sealing sub-key** derived from the Master
@@ -984,7 +984,7 @@ import hmac, hashlib
 
 def compute_seal(block: dict, master_key: bytes) -> str:
     rendered = select_seal_fields(block)          # closed per-type whitelist
-    data_str = json.dumps(rendered, sort_keys=True)
+    data_str = json.dumps(rendered, sort_keys=True, ensure_ascii=False)
     seal_key = hmac.new(master_key, b"integrity-key-salt", hashlib.sha256).digest()
     return hmac.new(seal_key, data_str.encode("utf-8"), hashlib.sha256).hexdigest()
 
@@ -1051,7 +1051,7 @@ Each entry in a Day block's `entries` array has a `hash` field computed as:
 ```python
 def compute_entry_hash(data: dict) -> str:
     return hashlib.sha256(
-        json.dumps(data, sort_keys=True).encode()
+        json.dumps(data, sort_keys=True, ensure_ascii=False).encode()
     ).hexdigest()
 ```
 
@@ -1062,6 +1062,14 @@ compute_entry_hash(entry["data"]) == entry["hash"]
 ```
 
 This ensures that no part of an entry's data (encrypted or plaintext) has been altered. Changing any field — a single byte in a ciphertext, a tag value, a duration — will change the entry hash.
+
+> **Canonical serialization — `ensure_ascii=False` is mandatory:** JavaScript's
+> `JSON.stringify` and Dart's `json.encode` emit non-ASCII characters (e.g. `ł`, `ó`,
+> `ń`) as raw UTF-8 bytes — never as `\uXXXX` escapes. Python's `json.dumps` defaults to
+> `ensure_ascii=True`, which *does* escape them, producing a different byte string and thus
+> a different hash/seal for any entry containing non-ASCII text. All implementations MUST
+> serialize canonical hashing/sealing input with `ensure_ascii=False` (raw UTF-8) so hashes
+> and seals are byte-identical across clients.
 
 ### 5.5 Content Hash Verification
 
@@ -1228,6 +1236,7 @@ def compute_content_hash(entry_data: dict, decrypt_fn) -> str:
 | `content_hash` | Excluded (prevents circular dependency) |
 | All other fields | Included as-is (strings, numbers, booleans, nulls) |
 | Key ordering | `sort_keys=True` normalizes to alphabetical order |
+| Non-ASCII characters | Emitted as raw UTF-8 (`ensure_ascii=False` in Python); never `\uXXXX`-escaped |
 
 > This hash is stable across key rotation, re-encryption, and format version changes — as long as the plaintext values are identical, the content hash will be identical.
 

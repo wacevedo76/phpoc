@@ -17,6 +17,54 @@ from phpoc_cli.wal import _write_wal_pending, _spawn_background_push
 logger = logging.getLogger(__name__)
 
 
+def _resolve_entry_field(crypto, data, field, *, as_int=False, as_json=False):
+    """Resolve ``field`` to plaintext, decrypting its ``{field}_enc``
+    variant when the plaintext key is absent (SR-02/SR-11 per-field
+    encryption).
+
+    Pure helper — ``crypto`` is only consulted when the ``{field}_enc``
+    variant is present, so plaintext entries resolve without touching it.
+
+    Args:
+        crypto: CryptoManager-like with a ``decrypt(str)`` method (or None).
+        data: Entry data dict (may contain ``{field}_enc`` variants).
+        field: Base field name (e.g. ``"title"``, ``"tags"``).
+        as_int: Return an int (0 on failure).
+        as_json: Return a parsed JSON list ([] on failure).
+
+    Returns:
+        Plaintext value, or None if neither plaintext nor decryptable.
+    """
+    if field in data:
+        plain = data[field]
+        if as_int:
+            try:
+                return int(plain) if plain is not None else 0
+            except (ValueError, TypeError):
+                return 0
+        return plain
+    enc = data.get(field + "_enc")
+    if enc is None:
+        return None
+    if crypto is None:
+        return None
+    try:
+        dec = crypto.decrypt(enc)
+    except Exception:
+        return None
+    if as_json:
+        try:
+            return json.loads(dec) if dec else []
+        except (json.JSONDecodeError, TypeError):
+            return []
+    if as_int:
+        try:
+            return int(dec)
+        except (ValueError, TypeError):
+            return 0
+    return dec
+
+
 class _RemoteLedgerCache:
     """Persistent file-backed cache for remote ledger blocks.
 
@@ -565,9 +613,8 @@ class CLIInterface:
         if committed_titles:
             self._remove_committed_from_staging(committed_titles)
 
-    @staticmethod
     def _reconstruct_from_cache_blocks(
-        blocks: Dict[str, Dict[str, Any]]
+        self, blocks: Dict[str, Dict[str, Any]]
     ) -> Tuple[Dict[Tuple[str, str], int], Dict[Tuple[str, str], Dict[str, Any]]]:
         """Reconstruct ``committed_titles`` + ``remote_entries`` from cached
         block data."""
@@ -579,7 +626,7 @@ class CLIInterface:
                 continue
             for entry in block.get("entries", []):
                 data = entry.get("data", {})
-                title = data.get("title", "")
+                title = _resolve_entry_field(self._crypto, data, "title") or ""
                 if not title:
                     continue
                 key = (date_str, title)
@@ -861,7 +908,7 @@ class CLIInterface:
                 # where the same entry exists in both local and remote chains)
                 if remote_date in synced_by_date:
                     local_titles = {
-                        e["data"].get("title") for e in synced_by_date[remote_date]
+                        _resolve_entry_field(self._crypto, e["data"], "title") or "" for e in synced_by_date[remote_date]
                     }
                     if title in local_titles:
                         continue
@@ -976,10 +1023,11 @@ class CLIInterface:
                 if source == 'all':
                     for entry_data in (synced_by_date.get(date_str, []) +
                                        peek_entries.get(date_str, [])):
-                        synced_counts[(date_str, entry_data['data'].get('title', ''))] += 1
+                        synced_title = _resolve_entry_field(self._crypto, entry_data['data'], 'title') or ''
+                        synced_counts[(date_str, synced_title)] += 1
 
                 for entry_data in staged_by_date[date_str]:
-                    key = (date_str, entry_data['data'].get('title', ''))
+                    key = (date_str, _resolve_entry_field(self._crypto, entry_data['data'], 'title') or '')
                     if source == 'all' and synced_counts.get(key, 0) > 0:
                         synced_counts[key] -= 1
                         continue
@@ -1145,12 +1193,12 @@ class CLIInterface:
             if day.get("type") != "day":
                 continue
             for entry in day.get("entries", []):
-                all_tags.update(entry["data"].get("tags", []))
+                all_tags.update(_resolve_entry_field(self._crypto, entry["data"], "tags", as_json=True) or [])
 
         # From remote ledger cache (entries committed by other clients)
         if self._remote_ledger_cache:
             for (_date_str, _title), data in self._remote_ledger_cache.items():
-                all_tags.update(data.get("tags", []))
+                all_tags.update(_resolve_entry_field(self._crypto, data, "tags", as_json=True) or [])
 
         sorted_tags = sorted(all_tags)
         if sorted_tags:
@@ -1164,8 +1212,10 @@ class CLIInterface:
         """Helper method to print an entry (synced or staged)."""
         data = entry_data["data"]
 
-        title = data.get("title", "?")
-        duration = data.get("duration", 0)
+        title = _resolve_entry_field(self._crypto, data, "title")
+        if title is None:
+            title = "?"
+        duration = _resolve_entry_field(self._crypto, data, "duration", as_int=True) or 0
 
         start_val = data.get("startTime_enc")
         if not start_val:
@@ -1181,7 +1231,7 @@ class CLIInterface:
                 print(f"  [encrypted] {title}{source_indicator} ({duration // 60000}m) [run 'ph login' to decrypt]")
                 return
 
-        if data["endTime_enc"]:
+        if data.get("endTime_enc"):
             end_val = data["endTime_enc"]
             if end_val.startswith("plain:"):
                 stop_epoch = int(end_val[6:])
@@ -1223,15 +1273,15 @@ class CLIInterface:
         source_indicator = " (Staged)" if entry_data["source"] == "staged" else ""
         comment_str = ""
         if show_comments:
-            comment = data.get("comment")
+            comment = _resolve_entry_field(self._crypto, data, "comment")
             if comment:
                 comment_str = f" — \"{comment}\""
 
         tag_str = ""
         if show_tags:
-            tags = data.get("tags", [])
+            tags = _resolve_entry_field(self._crypto, data, "tags", as_json=True) or []
             if tags:
                 tag_str = f" [@{', @'.join(tags)}]"
 
-        print(f"  [{start_str} - {stop_str}] {data['title']}{marker}{source_indicator} ({data['duration'] // 60000}m){comment_str}{tag_str}")
+        print(f"  [{start_str} - {stop_str}] {title}{marker}{source_indicator} ({duration // 60000}m){comment_str}{tag_str}")
         if meta: print(f"    Metadata: {meta}")

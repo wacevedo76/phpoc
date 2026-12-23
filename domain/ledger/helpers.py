@@ -25,8 +25,9 @@ from typing import Dict, Any
 def compute_entry_hash(data: Dict[str, Any]) -> str:
     """Compute the canonical SHA-256 entry hash.
 
-    Canonical format: sha256(json.dumps(data, sort_keys=True, indent=2)).
-    This is the cross-client standard — identical output on Python and JS.
+    Canonical format: sha256(json.dumps(data, sort_keys=True, indent=2,
+    ensure_ascii=False)) — raw UTF-8, byte-identical to JS ``JSON.stringify``
+    and Dart ``json.encode`` (which never escape non-ASCII).
 
     Args:
         data: Entry data dict (plaintext fields).
@@ -35,7 +36,7 @@ def compute_entry_hash(data: Dict[str, Any]) -> str:
         64-character lowercase hex SHA-256 digest.
     """
     return hashlib.sha256(
-        json.dumps(data, sort_keys=True, indent=2).encode()
+        json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False).encode()
     ).hexdigest()
 
 
@@ -59,7 +60,7 @@ def verify_entry_hash_two_way(hash_data: Dict[str, Any], stored_hash: str) -> bo
         return True
     # Legacy sort+compact
     expected_compact = hashlib.sha256(
-        json.dumps(hash_data, sort_keys=True).encode()
+        json.dumps(hash_data, sort_keys=True, ensure_ascii=False).encode()
     ).hexdigest()
     return expected_compact == stored_hash
 

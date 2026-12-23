@@ -54,11 +54,12 @@ def _prompt_seed() -> bytes:
 def _json_sort(obj):
     """Produce canonical JSON for seal/hash computation.
 
-    Uses Python's default json.dumps formatting (spaces after : and ,)
-    which matches the web app's _jsonDumps() format and all existing
-    CLI seal computations.
+    Uses Python's json.dumps with ensure_ascii=False (raw UTF-8) to match the
+    web app's _jsonDumps() / JSON.stringify and Flutter jsonSort — which never
+    escape non-ASCII characters. This keeps seals/hashes byte-identical across
+    clients.
     """
-    return json.dumps(obj, sort_keys=True)
+    return json.dumps(obj, sort_keys=True, ensure_ascii=False)
 
 
 def _verify_seal(data_str: str, seal_hex: str, mk: bytes) -> bool:
@@ -381,10 +382,16 @@ def _set_passphrase(ledger_path: Path, data_dir: Path, mk: bytes) -> bool:
 
     ledger_data = json.loads(ledger_path.read_text())
 
-    # Re-encrypt recovery seed with new PDK
+    # Re-encrypt recovery seed with new PDK.
+    # The genesis may lack the nested ``identity`` map when importing a ledger
+    # created by another client (e.g. Flutter pre-SR-06) — create it so the CLI
+    # can persist the re-encrypted seed for later authentication. The map is
+    # excluded from the seal (ADR-029a whitelist), so adding it does not change
+    # the block hash.
+    identity = ledger_data[0].setdefault("identity", {})
     seed_str = base64.b64encode(mk).decode("utf-8")
     new_enc_seed = RecoveryManager.encrypt_seed(seed_str, pdk)
-    ledger_data[0]["identity"]["recovery_seed_enc"] = new_enc_seed
+    identity["recovery_seed_enc"] = new_enc_seed
 
     crypto = CryptoManager(mk)
 
@@ -396,9 +403,7 @@ def _set_passphrase(ledger_path: Path, data_dir: Path, mk: bytes) -> bool:
                 "identity_secret_enc"
             )
             if enc_identity:
-                ledger_data[0]["identity"][
-                    "identity_secret_enc_fallback"
-                ] = enc_identity
+                identity["identity_secret_enc_fallback"] = enc_identity
     except (json.JSONDecodeError, OSError):
         pass
 

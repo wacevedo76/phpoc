@@ -371,7 +371,7 @@ class RotateKeysCommand:
         for key, value in list(self._enc_fields(data)):
             data[key] = encrypt_crypto.encrypt(dec_crypto.decrypt(value))
         new_hash = hashlib.sha256(
-            json.dumps(data, sort_keys=True, indent=2).encode()
+            json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False).encode()
         ).hexdigest()
         return {"hash": new_hash, "data": data}
 
@@ -412,7 +412,7 @@ class RotateKeysCommand:
         # Re-seal genesis — ADR-029a per-type whitelist
         check_data = select_seal_fields(genesis)
         genesis["block_hash"] = crypto_v2.seal(
-            json.dumps(check_data, sort_keys=True)
+            json.dumps(check_data, sort_keys=True, ensure_ascii=False)
         )
 
         # Recompute identity MAC
@@ -484,7 +484,7 @@ class RotateKeysCommand:
                 hash_key = "block_hash"
                 check_data = select_seal_fields(block)
                 block[hash_key] = crypto_v2.seal(
-                    json.dumps(check_data, sort_keys=True)
+                    json.dumps(check_data, sort_keys=True, ensure_ascii=False)
                 )
                 block["identity_seal"] = crypto_v2.mac(
                     block[hash_key], self.identity_secret
@@ -769,7 +769,7 @@ class RotateKeysCommand:
                 old_hash = genesis.get("block_hash")
                 # key_version carried through unchanged (option (a) raw-seed re-key).
                 block["block_hash"] = crypto_v2.seal(
-                    json.dumps(select_seal_fields(block), sort_keys=True)
+                    json.dumps(select_seal_fields(block), sort_keys=True, ensure_ascii=False)
                 )
                 block["identity_seal"] = crypto_v2.mac(
                     block["block_hash"], self.identity_secret

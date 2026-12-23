@@ -99,7 +99,7 @@ def _verify_migrated_chain(migrated: List[dict], integrity_key: bytes) -> None:
                 f"Verification failed: block {i} missing {hash_key}"
             )
         check_data = select_seal_fields(block)
-        expected = _seal(json.dumps(check_data, sort_keys=True), integrity_key)
+        expected = _seal(json.dumps(check_data, sort_keys=True, ensure_ascii=False), integrity_key)
         if expected != stored_hash:
             raise ValueError(
                 f"Verification failed: block {i} seal mismatch "
@@ -164,7 +164,7 @@ def migrate_chain(
 
     # ── 3a. Recompute entry hashes to canonical sort+indent2 ─────────
     # Cross-client canonical serialization: all entry hashes must use
-    # sha256(json.dumps(data, sort_keys=True, indent=2)).
+    # sha256(json.dumps(data, sort_keys=True, indent=2, ensure_ascii=False)).
     for block in migrated:
         if block.get("type") == "day":
             for entry in block.get("entries", []):
@@ -179,7 +179,7 @@ def migrate_chain(
     # ── 5. Recompute genesis seal (no prev_hash dependency) ──────────
     genesis_hash_key = _hash_key_for_block_type(genesis)
     genesis_check_data = select_seal_fields(genesis)
-    genesis[genesis_hash_key] = _seal(json.dumps(genesis_check_data, sort_keys=True), integrity_key)
+    genesis[genesis_hash_key] = _seal(json.dumps(genesis_check_data, sort_keys=True, ensure_ascii=False), integrity_key)
 
     # ── 6. Process remaining blocks: fix prev_hash → recompute seal ───
     for i in range(1, len(migrated)):
@@ -189,7 +189,7 @@ def migrate_chain(
         # Recompute seal with correct prev_hash
         hash_key = _hash_key_for_block_type(block)
         check_data = select_seal_fields(block)
-        block[hash_key] = _seal(json.dumps(check_data, sort_keys=True), integrity_key)
+        block[hash_key] = _seal(json.dumps(check_data, sort_keys=True, ensure_ascii=False), integrity_key)
 
     # ── 7. Self-verification ────────────────────────────────────────
     _verify_migrated_chain(migrated, integrity_key)
